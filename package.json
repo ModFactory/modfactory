@@ -24,7 +24,10 @@
     "test": "vitest run",
     "lint": "biome check .",
     "format": "biome check --write .",
-    "brand": "node brand/build.mjs"
+    "brand": "node brand/build.mjs",
+    "preinstall": "node scripts/check-node.mjs",
+    "prestart": "node scripts/check-node.mjs",
+    "predev": "node scripts/check-node.mjs"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.10",

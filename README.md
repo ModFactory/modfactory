@@ -18,7 +18,7 @@ No API keys, ever. ModFactory has no AI of its own: your AI connects in. Voice i
 
 ### 1. You need
 
-- **Node.js 24** (22 or newer works). With [nvm](https://github.com/nvm-sh/nvm): `nvm install 24`
+- **Node.js 24** (22 or newer works). [nvm](https://github.com/nvm-sh/nvm) makes this easy: the steps below use it.
 - **Google Chrome**, or another Chromium browser (Edge, Brave, Arc)
 - **An AI coding assistant**: Claude Code, Claude Desktop, Codex or VS Code with Copilot
 - About **1 GB** of disk for dependencies and the local speech model
@@ -29,10 +29,12 @@ No API keys, ever. ModFactory has no AI of its own: your AI connects in. Voice i
 ```bash
 git clone git@github.com:mattnicolls/modfactory.git
 cd modfactory
-nvm use            # picks up Node 24 from .nvmrc
+nvm install
 npm install
 npm start
 ```
+
+`nvm install` reads `.nvmrc`, installs Node 24 if needed and switches this terminal to it. Without nvm, check `node -v` shows v22 or newer.
 
 `npm start` builds everything and starts the server. When you see this, it's ready:
 
@@ -112,6 +114,8 @@ Your data lives in `~/.modfactory`: the database, screenshots, voice clips and t
 
 **My voice wasn't recorded**: open the ModCap popup and click **Change** next to the microphone. Allow the mic and choose the option that keeps it allowed. On a Mac, also check **System Settings → Privacy & Security → Microphone → Google Chrome**. Each recording's timeline has a _Voice:_ note that says what happened.
 
+**`Segmentation fault` or `EBADENGINE` warnings**: the terminal is on an older Node. Run `nvm install`, then `rm -rf node_modules && npm install && npm start`.
+
 **Port 6633 is taken**: `MODFACTORY_PORT=6640 npm start`. Avoid 6665 to 6669 and 6697: Chrome refuses to connect to them.
 
 **Transcription is slow or inaccurate**: try `MODFACTORY_WHISPER_MODEL=onnx-community/whisper-small.en` for accuracy, or `onnx-community/whisper-base` for languages other than English.
@@ -142,14 +146,14 @@ Everything is optional. Set these as environment variables when you run `npm sta
 
 ## Development
 
-```bash
-npm run dev          # server :6633 (watch) + console :5173 (Vite) + ModCap (WXT, opens Chrome)
-npm run dev:app      # server + console only
-npm run build:modcap # build the extension → apps/modcap/.output/chrome-mv3 (load unpacked)
-npm test             # vitest
-npm run lint         # biome
-npm run typecheck
-```
+| Command                | What it does                                                                     |
+| ---------------------- | -------------------------------------------------------------------------------- |
+| `npm run dev`          | Server on :6633 (watch), console on :5173 (Vite), and ModCap (WXT, opens Chrome) |
+| `npm run dev:app`      | Server and console only                                                          |
+| `npm run build:modcap` | Build the extension into `apps/modcap/.output/chrome-mv3` (load unpacked)        |
+| `npm test`             | Tests (Vitest)                                                                   |
+| `npm run lint`         | Lint and format check (Biome)                                                    |
+| `npm run typecheck`    | TypeScript                                                                       |
 
 Database changes: edit `apps/server/src/db/schema.ts`, then `npm run db:generate -w @modfactory/server`. Migrations run on startup. See [CLAUDE.md](CLAUDE.md) for conventions and [docs/architecture.md](docs/architecture.md) for how it fits together.
 
