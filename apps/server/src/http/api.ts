@@ -245,7 +245,7 @@ api.get('/blobs/:id', (c) => {
 /* ------------------------------ onboarding --------------------------- */
 
 /** State the setup wizard resumes from: the first project, its first participant, their latest flow. */
-api.get('/onboarding', (c) => c.json(domain.onboardingState()))
+api.get('/onboarding', (c) => c.json(domain.onboardingState(c.get('user').id)))
 
 /* ----------------------- MCP personal access tokens ------------------ */
 
@@ -255,6 +255,7 @@ api.get('/tokens', (c) => {
       id: schema.mcpTokens.id,
       name: schema.mcpTokens.name,
       lastUsedAt: schema.mcpTokens.lastUsedAt,
+      lastClient: schema.mcpTokens.lastClient,
       revokedAt: schema.mcpTokens.revokedAt,
       createdAt: schema.mcpTokens.createdAt,
     })

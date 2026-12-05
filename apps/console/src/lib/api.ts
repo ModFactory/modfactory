@@ -136,6 +136,7 @@ export interface Token {
   id: string
   name: string
   lastUsedAt: string | null
+  lastClient: string | null
   revokedAt: string | null
   createdAt: string
 }

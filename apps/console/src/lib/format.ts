@@ -29,3 +29,23 @@ export function duration(start: string, end: string | null): string {
   const s = Math.round((new Date(end).getTime() - new Date(start).getTime()) / 1000)
   return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`
 }
+
+/** An AI counts as connected if it called ModFactory in the last few minutes. */
+export const isRecent = (iso: string | null | undefined, minutes = 5) =>
+  !!iso && Date.now() - Date.parse(iso) < minutes * 60_000
+
+/** "claude-code 2.3.1" → "Claude Code 2.3.1" for the common clients. */
+export function clientLabel(client: string | null | undefined): string | null {
+  if (!client) return null
+  const known: Record<string, string> = {
+    'claude-code': 'Claude Code',
+    'claude-ai': 'Claude',
+    'claude-desktop': 'Claude Desktop',
+    'codex-mcp-client': 'Codex',
+    codex: 'Codex',
+    'Visual Studio Code': 'VS Code',
+    cursor: 'Cursor',
+  }
+  const [name = '', ...rest] = client.split(' ')
+  return [known[name] ?? name, ...rest].join(' ')
+}

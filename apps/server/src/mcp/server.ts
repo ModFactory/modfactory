@@ -13,6 +13,7 @@ import {
   UseCaseData,
 } from '@modfactory/shared'
 import { z } from 'zod'
+import { config } from '../config.ts'
 import * as domain from '../domain.ts'
 import type { AuthedUser } from '../http/auth.ts'
 import { VERSION } from '../version.ts'
@@ -55,7 +56,7 @@ const common = {
  * One McpServer per request (stateless Streamable HTTP). The authenticated
  * developer is closed over, so every write is attributed to them.
  */
-export function createMcpServer(user: AuthedUser, userAgent?: string) {
+export function createMcpServer(user: AuthedUser, clientName?: string) {
   const server = new McpServer(
     { name: 'modfactory', title: 'ModFactory', version: VERSION },
     { instructions: SERVER_INSTRUCTIONS },
@@ -66,12 +67,42 @@ export function createMcpServer(user: AuthedUser, userAgent?: string) {
     return {
       userId: user.id,
       displayName: user.displayName ?? user.username,
-      // Stateless: clientInfo only exists on the initialize request, so fall back to User-Agent.
-      client: info ? `${info.name} ${info.version}` : userAgent?.slice(0, 200),
+      // Stateless: clientInfo is only on the initialize request; the route remembers it per token.
+      client: info ? `${info.name} ${info.version}` : clientName?.slice(0, 200),
     }
   }
 
   /* ------------------------------ read ------------------------------ */
+
+  server.registerTool(
+    'hello',
+    {
+      title: 'Say hello to ModFactory',
+      description:
+        'Check the connection to ModFactory: who you are connected as, what is on the server, and what to do next. Use when the user asks to check, test, or say hello/hi to ModFactory.',
+      annotations: { readOnlyHint: true },
+    },
+    safe(() => {
+      const { projectCount, flowCounts } = domain.serverStats()
+      const total = Object.values(flowCounts).reduce((a, b) => a + b, 0)
+      const next =
+        projectCount === 0
+          ? 'The server is empty. In the browser, finish the ModFactory setup: create a project, install ModCap, and record a first flow. Then ask me to "show flows".'
+          : total === 0
+            ? 'No flows recorded yet. Record one with ModCap (click its toolbar icon, then Start flow), then ask me to "show flows".'
+            : flowCounts.unprocessed > 0
+              ? `${flowCounts.unprocessed} flow(s) are waiting to be processed. Ask me to "process the latest flow".`
+              : 'Everything is processed. Ask me about the findings, e.g. "what were the biggest pain points?"'
+      return json({
+        hello: `Connected to ModFactory as ${user.displayName ?? user.username}.`,
+        server: { url: config.publicUrl, version: VERSION },
+        client: actor().client ?? null,
+        projects: projectCount,
+        flows: flowCounts,
+        next,
+      })
+    }),
+  )
 
   server.registerTool(
     'list_projects',

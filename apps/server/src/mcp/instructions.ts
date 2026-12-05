@@ -8,7 +8,7 @@ export const SERVER_INSTRUCTIONS = `ModFactory stores recordings ("flows") of bu
 
 ModFactory has no AI of its own. You are the analyst. When a user asks about a flow that is not processed yet, offer to process it. To process: call start_processing, follow the instructions it returns, write each result with the add_* tools, then call complete_processing.
 
-Useful starting points: list_flows ("show flows"), get_flow, list_findings. Every finding you write is attributed to you (the model) and to the developer whose token you use, so pass your exact model name in the model field.`
+Useful starting points: hello (check the connection and see what's waiting), list_flows ("show flows"), get_flow, list_findings. Every finding you write is attributed to you (the model) and to the developer whose token you use, so pass your exact model name in the model field.`
 
 export const PROCESSING_INSTRUCTIONS = `# Processing a ModFactory flow
 

@@ -178,10 +178,15 @@ export function CopyButton({
   )
 }
 
-export function CodeBlock({ code }: { code: string }) {
+export function CodeBlock({ code, wrap = false }: { code: string; wrap?: boolean }) {
   return (
     <div className="relative">
-      <pre className="overflow-x-auto rounded-lg border border-line bg-bg p-4 pr-24 font-mono text-xs leading-relaxed text-fg/90">
+      <pre
+        className={cx(
+          'rounded-lg border border-line bg-bg p-4 pr-24 font-mono text-xs leading-relaxed text-fg/90',
+          wrap ? 'whitespace-pre-wrap [overflow-wrap:anywhere]' : 'overflow-x-auto',
+        )}
+      >
         {code}
       </pre>
       <CopyButton text={code} className="absolute top-2 right-2" />

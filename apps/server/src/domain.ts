@@ -10,7 +10,7 @@ import {
   type FindingKind,
   type FlowStatus,
 } from '@modfactory/shared'
-import { and, asc, count, desc, eq, gt, inArray, sql } from 'drizzle-orm'
+import { and, asc, count, desc, eq, gt, inArray, isNull, sql } from 'drizzle-orm'
 import { config } from './config.ts'
 import { db, now, schema } from './db/index.ts'
 import { bus } from './lib/bus.ts'
@@ -124,10 +124,43 @@ export function findParticipantByCode(code: string) {
   return db.select().from(participants).where(eq(participants.code, code.trim())).get()
 }
 
+/* ------------------------------- stats ------------------------------ */
+
+/** Counts for the MCP hello tool: what's on this server right now. */
+export function serverStats() {
+  const projectCount = db.select({ n: count() }).from(projects).get()?.n ?? 0
+  const byStatus = db
+    .select({ status: flows.status, n: count() })
+    .from(flows)
+    .groupBy(flows.status)
+    .all()
+  const flowCounts = { capturing: 0, unprocessed: 0, processing: 0, processed: 0 }
+  for (const row of byStatus) flowCounts[row.status] = row.n
+  return { projectCount, flowCounts }
+}
+
 /* ----------------------------- onboarding --------------------------- */
 
 /** What the setup wizard needs to pick up where the admin left off. */
-export function onboardingState() {
+export function onboardingState(userId: string) {
+  // The developer's own AI: their most recently used MCP token.
+  const ai =
+    db
+      .select({
+        tokenId: schema.mcpTokens.id,
+        name: schema.mcpTokens.name,
+        lastUsedAt: schema.mcpTokens.lastUsedAt,
+        client: schema.mcpTokens.lastClient,
+      })
+      .from(schema.mcpTokens)
+      .where(and(eq(schema.mcpTokens.userId, userId), isNull(schema.mcpTokens.revokedAt)))
+      .orderBy(
+        desc(sql`coalesce(${schema.mcpTokens.lastUsedAt}, '')`),
+        desc(schema.mcpTokens.createdAt),
+      )
+      .limit(1)
+      .get() ?? null
+
   const project =
     db
       .select({ id: projects.id, name: projects.name, targetUrl: projects.targetUrl })
@@ -136,21 +169,30 @@ export function onboardingState() {
       .limit(1)
       .get() ?? null
   const participant = project ? (listParticipants(project.id)[0] ?? null) : null
-  const latestFlow = participant
-    ? (db
+  const flow = participant
+    ? db
         .select({
           id: flows.id,
           status: flows.status,
           eventCount: flows.eventCount,
           startedAt: flows.startedAt,
+          processedByModel: flows.processedByModel,
         })
         .from(flows)
         .where(eq(flows.participantId, participant.id))
         .orderBy(desc(flows.startedAt))
         .limit(1)
-        .get() ?? null)
+        .get()
+    : undefined
+  const latestFlow = flow
+    ? {
+        ...flow,
+        findingCount:
+          db.select({ n: count() }).from(findings).where(eq(findings.flowId, flow.id)).get()?.n ??
+          0,
+      }
     : null
-  return { project, participant, latestFlow }
+  return { ai, project, participant, latestFlow }
 }
 
 /* ------------------------------- flows ------------------------------ */

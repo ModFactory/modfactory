@@ -14,69 +14,12 @@ import {
   PageHeader,
   Spinner,
 } from '../components/ui.tsx'
+import { AI_CLIENTS as CLIENTS } from '../lib/aiClients.ts'
 import { api, type Token } from '../lib/api.ts'
-import { timeAgo } from '../lib/format.ts'
+import { clientLabel, isRecent, timeAgo } from '../lib/format.ts'
 import { useSession } from '../lib/session.ts'
 
 const PLACEHOLDER = '<your-token>'
-
-type Client = {
-  id: string
-  label: string
-  file?: string
-  note?: string
-  snippet: (url: string, token: string) => string
-}
-
-const CLIENTS: Client[] = [
-  {
-    id: 'claude-code',
-    label: 'Claude Code',
-    note: 'Run in your terminal. Add --scope project to share the server (not the token) with your repo.',
-    snippet: (url, token) =>
-      `claude mcp add --transport http modfactory ${url} \\\n  --header "Authorization: Bearer ${token}"`,
-  },
-  {
-    id: 'json',
-    label: 'Claude Desktop / JSON',
-    file: 'mcpServers config (Claude Desktop, Cursor, Windsurf, …)',
-    note: 'In Claude Desktop you can also add it under Settings → Connectors as a custom connector with this URL.',
-    snippet: (url, token) =>
-      JSON.stringify(
-        {
-          mcpServers: {
-            modfactory: { type: 'http', url, headers: { Authorization: `Bearer ${token}` } },
-          },
-        },
-        null,
-        2,
-      ),
-  },
-  {
-    id: 'codex',
-    label: 'Codex',
-    file: '~/.codex/config.toml',
-    note: `Then export MODFACTORY_TOKEN in your shell. Codex's MCP config keys change between releases, so check them against the current Codex docs.`,
-    snippet: (url, token) =>
-      `[mcp_servers.modfactory]\nurl = "${url}"\nbearer_token_env_var = "MODFACTORY_TOKEN"\n\n# export MODFACTORY_TOKEN=${token}`,
-  },
-  {
-    id: 'vscode',
-    label: 'VS Code / Copilot',
-    file: '.vscode/mcp.json',
-    note: 'Use Copilot Chat in Agent mode. Keep the token out of git: VS Code supports "inputs" for prompting instead.',
-    snippet: (url, token) =>
-      JSON.stringify(
-        {
-          servers: {
-            modfactory: { type: 'http', url, headers: { Authorization: `Bearer ${token}` } },
-          },
-        },
-        null,
-        2,
-      ),
-  },
-]
 
 export function ConnectAi() {
   const { info } = useSession()
@@ -230,11 +173,18 @@ function Tokens() {
         <ul className="divide-y divide-line">
           {live.map((t) => (
             <li key={t.id} className="flex items-center gap-2 px-4 py-3">
+              <span
+                title={isRecent(t.lastUsedAt) ? 'Active' : 'Idle'}
+                className={cx(
+                  'size-2 shrink-0 rounded-full',
+                  isRecent(t.lastUsedAt) ? 'bg-emerald-400' : 'bg-line',
+                )}
+              />
               <div className="min-w-0 flex-1">
                 <div className="truncate text-sm">{t.name}</div>
-                <div className="text-xs text-muted">
-                  {t.lastUsedAt ? `Used ${timeAgo(t.lastUsedAt)}` : 'Never used'} · created{' '}
-                  {timeAgo(t.createdAt)}
+                <div className="truncate text-xs text-muted">
+                  {t.lastClient && `${clientLabel(t.lastClient)} · `}
+                  {t.lastUsedAt ? `used ${timeAgo(t.lastUsedAt)}` : 'never used'}
                 </div>
               </div>
               <Button

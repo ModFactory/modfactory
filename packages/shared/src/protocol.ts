@@ -95,3 +95,5 @@ export type LiveEvent =
   | { type: 'flow.updated'; projectId: string; flowId: string; status: string }
   | { type: 'flow.events'; projectId: string; flowId: string; count: number }
   | { type: 'finding.created'; projectId: string; flowId: string; findingId: string; kind: string }
+  /** A developer's AI called the MCP server. Throttled per token. */
+  | { type: 'ai.seen'; userId: string; tokenId: string; client: string | null; at: string }

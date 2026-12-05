@@ -3,6 +3,7 @@ import { Hono } from 'hono'
 import { cors } from 'hono/cors'
 import { config } from '../config.ts'
 import { bearer, userFromMcpToken } from '../http/auth.ts'
+import { clientFromRequest, recordMcpUse } from './presence.ts'
 import { createMcpServer } from './server.ts'
 
 export const mcp = new Hono()
@@ -18,8 +19,8 @@ mcp.use(
 
 /** Stateless Streamable HTTP: one server and transport per request. */
 mcp.all('/', async (c) => {
-  const user = userFromMcpToken(bearer(c))
-  if (!user) {
+  const auth = userFromMcpToken(bearer(c))
+  if (!auth) {
     return c.json(
       {
         error: 'unauthorized',
@@ -28,7 +29,8 @@ mcp.all('/', async (c) => {
       401,
     )
   }
-  const server = createMcpServer(user, c.req.header('user-agent'))
+  const client = recordMcpUse(auth.user.id, auth.tokenId, await clientFromRequest(c.req.raw))
+  const server = createMcpServer(auth.user, client ?? c.req.header('user-agent'))
   const transport = new WebStandardStreamableHTTPServerTransport({
     sessionIdGenerator: undefined,
     enableJsonResponse: true,

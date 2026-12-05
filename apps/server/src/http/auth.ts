@@ -117,7 +117,9 @@ export const requireParticipant: MiddlewareHandler<Env> = async (c, next) => {
 }
 
 /** MCP: a developer's personal access token. Identifies who ran the AI, for attribution. */
-export function userFromMcpToken(token: string | undefined): AuthedUser | undefined {
+export function userFromMcpToken(
+  token: string | undefined,
+): { user: AuthedUser; tokenId: string } | undefined {
   if (!token) return undefined
   const row = db
     .select({ ...userColumns, tokenId: schema.mcpTokens.id })
@@ -128,12 +130,8 @@ export function userFromMcpToken(token: string | undefined): AuthedUser | undefi
     )
     .get()
   if (!row) return undefined
-  db.update(schema.mcpTokens)
-    .set({ lastUsedAt: now() })
-    .where(eq(schema.mcpTokens.id, row.tokenId))
-    .run()
-  const { tokenId: _, ...user } = row
-  return user
+  const { tokenId, ...user } = row
+  return { user, tokenId }
 }
 
 export { bearer }

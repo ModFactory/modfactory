@@ -33,6 +33,8 @@ export const mcpTokens = sqliteTable('mcp_tokens', {
   name: text('name').notNull(),
   tokenHash: text('token_hash').notNull().unique(),
   lastUsedAt: text('last_used_at'),
+  /** AI client last seen with this token, from MCP clientInfo, e.g. "claude-code 2.3.1". */
+  lastClient: text('last_client'),
   revokedAt: text('revoked_at'),
   createdAt: createdAt(),
 })

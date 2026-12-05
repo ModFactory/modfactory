@@ -1,0 +1,1 @@
+ALTER TABLE `mcp_tokens` ADD `last_client` text;

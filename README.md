@@ -23,7 +23,7 @@ npm install
 npm start
 ```
 
-This opens <http://localhost:6633>, where a setup wizard walks you through it: create your admin account, name your first project, add yourself as a participant, install **ModCap** (the server hands you the extension and checks it's installed), connect it with one click, and record your first flow.
+This opens <http://localhost:6633>, where a setup wizard walks you through it: create your admin account, **connect your AI first** (one command, then ask it to *say hello to ModFactory* and watch it go green), name your first project, add yourself as a participant, install **ModCap** (the server hands you the extension and checks it's installed), connect it with one click, record your first flow, then go back to your AI and have it process the flow while the page updates live.
 
 Requires Node 22+ (`.nvmrc` pins 24).
 

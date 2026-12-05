@@ -48,7 +48,12 @@ describe('participant link → capture → MCP processing', () => {
 
   it('starts onboarding with nothing set up', async () => {
     const res = await app.request('/api/onboarding', { headers: { cookie } })
-    expect(await res.json()).toEqual({ project: null, participant: null, latestFlow: null })
+    expect(await res.json()).toEqual({
+      ai: null,
+      project: null,
+      participant: null,
+      latestFlow: null,
+    })
   })
 
   it('creates a project and participant with a 6-digit code', async () => {
@@ -125,6 +130,32 @@ describe('participant link → capture → MCP processing', () => {
       return { isError: !!body.result?.isError, data: JSON.parse(body.result.content[0].text) }
     }
 
+    // First contact: initialize carries clientInfo, which the console shows as the AI's name.
+    const init = await app.request(
+      '/mcp',
+      json(
+        {
+          jsonrpc: '2.0',
+          id: 0,
+          method: 'initialize',
+          params: {
+            protocolVersion: '2025-06-18',
+            capabilities: {},
+            clientInfo: { name: 'test-client', version: '9.9' },
+          },
+        },
+        { authorization: `Bearer ${token}`, accept: 'application/json, text/event-stream' },
+      ),
+    )
+    expect(init.status).toBe(200)
+    const hello = await call('hello', {})
+    expect(hello.data.hello).toContain('Test Admin')
+    expect(hello.data.client).toBe('test-client 9.9')
+    expect(hello.data.flows.unprocessed).toBe(1)
+    const ob = await (await app.request('/api/onboarding', { headers: { cookie } })).json()
+    expect(ob.ai).toMatchObject({ client: 'test-client 9.9' })
+    expect(ob.ai.lastUsedAt).toBeTruthy()
+
     const started = await call('start_processing', { flowId })
     expect(started.data.instructions).toContain('Processing a ModFactory flow')
     expect(started.data.transcript).toHaveLength(1)
@@ -145,5 +176,11 @@ describe('participant link → capture → MCP processing', () => {
       summary: 'Test.',
     })
     expect(done.data.processed).toContain('by Test Model, run by Test Admin')
+    const after = await (await app.request('/api/onboarding', { headers: { cookie } })).json()
+    expect(after.latestFlow).toMatchObject({
+      status: 'processed',
+      findingCount: 1,
+      processedByModel: 'Test Model',
+    })
   })
 })

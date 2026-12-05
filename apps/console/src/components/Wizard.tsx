@@ -4,12 +4,14 @@ import { cx } from './ui.tsx'
 
 export const WIZARD_STEPS = [
   'Admin',
+  'Your AI',
   'Project',
   'Participant',
   'Install',
   'Verify',
   'Connect',
   'Record',
+  'Process',
 ] as const
 export type WizardStep = (typeof WIZARD_STEPS)[number]
 
@@ -91,17 +93,17 @@ export function Status({
   tone,
   children,
 }: {
-  tone: 'waiting' | 'ok' | 'live' | 'warn'
+  tone: 'waiting' | 'ok' | 'live' | 'busy' | 'warn'
   children: ReactNode
 }) {
   return (
     <div className="flex items-center gap-2.5 rounded-lg border border-line bg-panel px-3.5 py-3 text-sm">
       <span className="relative flex size-2.5">
-        {(tone === 'waiting' || tone === 'live') && (
+        {(tone === 'waiting' || tone === 'live' || tone === 'busy') && (
           <span
             className={cx(
               'absolute inline-flex size-full animate-ping rounded-full opacity-60',
-              tone === 'live' ? 'bg-red-500' : 'bg-accent',
+              tone === 'live' ? 'bg-red-500' : tone === 'busy' ? 'bg-amber-400' : 'bg-accent',
             )}
           />
         )}
@@ -111,6 +113,7 @@ export function Status({
             tone === 'ok' && 'bg-emerald-400',
             tone === 'waiting' && 'bg-accent',
             tone === 'live' && 'bg-red-500',
+            tone === 'busy' && 'bg-amber-400',
             tone === 'warn' && 'bg-amber-400',
           )}
         />

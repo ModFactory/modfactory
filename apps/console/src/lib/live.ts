@@ -8,6 +8,7 @@ const EVENT_TYPES: LiveEvent['type'][] = [
   'flow.updated',
   'flow.events',
   'finding.created',
+  'ai.seen',
 ]
 
 /**
@@ -21,6 +22,10 @@ export function useLiveUpdates() {
     const onEvent = (e: MessageEvent<string>) => {
       const event = JSON.parse(e.data) as LiveEvent
       qc.invalidateQueries({ queryKey: ['onboarding'] })
+      if (event.type === 'ai.seen') {
+        qc.invalidateQueries({ queryKey: ['tokens'] })
+        return
+      }
       qc.invalidateQueries({ queryKey: ['projects'] })
       qc.invalidateQueries({ queryKey: ['project', event.projectId] })
       if ('flowId' in event) {

@@ -1,16 +1,41 @@
 /**
- * First-run setup wizard. Every step after the admin account is derived from
- * server state (GET /api/onboarding) plus whether ModCap answers on this page,
- * so a refresh, or coming back tomorrow, resumes at the right step.
+ * First-run setup wizard:
+ *   admin → your AI → project → participant → install ModCap → verify → connect → record → process.
+ *
+ * The developer's AI comes first on purpose: it's the instant win, and it frames ModFactory
+ * as a tool for *their* AI. The wizard comes back to the AI at the end to process the flow.
+ *
+ * Steps are derived from server state (GET /api/onboarding) plus whether ModCap answers on
+ * this page, so a refresh, or coming back tomorrow, resumes at the right step.
  */
 import type { ConnectConfig } from '@modfactory/shared'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowRight, Check, Download, ExternalLink, Eye, EyeOff, Puzzle } from 'lucide-react'
+import {
+  ArrowRight,
+  Check,
+  Download,
+  ExternalLink,
+  Eye,
+  EyeOff,
+  Puzzle,
+  Sparkles,
+} from 'lucide-react'
 import { type FormEvent, type ReactNode, useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
-import { Button, CopyButton, ErrorText, Field, Input, Spinner } from '../components/ui.tsx'
+import {
+  Button,
+  CodeBlock,
+  CopyButton,
+  cx,
+  ErrorText,
+  Field,
+  Input,
+  Spinner,
+} from '../components/ui.tsx'
 import { Status, Steps, WizardFrame } from '../components/Wizard.tsx'
+import { AI_CLIENTS } from '../lib/aiClients.ts'
 import { api, type Info, type Participant } from '../lib/api.ts'
+import { clientLabel, isRecent, timeAgo } from '../lib/format.ts'
 import { useLiveUpdates } from '../lib/live.ts'
 import { compareVersions, isChromium, useModcap } from '../lib/modcap.ts'
 import { useSession } from '../lib/session.ts'
@@ -19,10 +44,21 @@ const SAMPLE_APP = { name: 'Legacy95 Customer Maintenance', url: 'https://legacy
 export const WELCOME_SKIPPED_KEY = 'modfactory.welcome.skipped'
 
 interface Onboarding {
+  ai: { tokenId: string; name: string; lastUsedAt: string | null; client: string | null } | null
   project: { id: string; name: string; targetUrl: string | null } | null
   participant: Participant | null
-  latestFlow: { id: string; status: string; eventCount: number; startedAt: string } | null
+  latestFlow: {
+    id: string
+    status: string
+    eventCount: number
+    startedAt: string
+    processedByModel: string | null
+    findingCount: number
+  } | null
 }
+
+/** Per-user flag: the "Your AI" step was finished or skipped. */
+const aiStepKey = (userId: string) => `modfactory.welcome.ai.${userId}`
 
 const values = (e: FormEvent<HTMLFormElement>) =>
   Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>
@@ -124,10 +160,18 @@ export function WelcomePage() {
   }
   const modcap = useModcap(config)
   const [verified, setVerified] = useState(false)
+  const { user } = useSession()
+  const [aiDone, setAiDone] = useState(() => !!localStorage.getItem(aiStepKey(user.id)))
+  const finishAi = (how: 'done' | 'skipped') => {
+    localStorage.setItem(aiStepKey(user.id), how)
+    setAiDone(true)
+  }
 
   if (onboarding.isPending || !info) return <Spinner />
   if (onboarding.error) return <ErrorText error={onboarding.error} />
 
+  const { ai, latestFlow } = onboarding.data
+  if (!aiDone) return <AiStep ai={ai} onDone={finishAi} />
   if (!project) return <ProjectStep />
   if (!participant) return <ParticipantStep projectId={project.id} />
   if (!modcap.detected) return <InstallStep info={info} />
@@ -135,7 +179,8 @@ export function WelcomePage() {
     return <VerifyStep info={info} version={modcap.version} onContinue={() => setVerified(true)} />
   if (!participant.linkedAt)
     return <ConnectStep info={info} participant={participant} connect={modcap.connect} />
-  return <RecordStep data={onboarding.data} />
+  if (!latestFlow || latestFlow.status === 'capturing') return <RecordStep data={onboarding.data} />
+  return <ProcessStep data={onboarding.data} />
 }
 
 function SkipLink() {
@@ -445,26 +490,189 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
   )
 }
 
-/* -------------------------------- 7. Record ------------------------------- */
+/* ------------------------------- 2. Your AI ------------------------------- */
+
+/** One token per browser session, even if the step re-mounts (or StrictMode runs effects twice). */
+const WIZARD_TOKEN_KEY = 'modfactory.welcome.token'
+let tokenRequest: Promise<string> | null = null
+function wizardToken(): Promise<string> {
+  const saved = sessionStorage.getItem(WIZARD_TOKEN_KEY)
+  if (saved) return Promise.resolve(saved)
+  tokenRequest ??= api
+    .post<{ token: string }>('/tokens', { name: 'Created in setup' })
+    .then((r) => {
+      sessionStorage.setItem(WIZARD_TOKEN_KEY, r.token)
+      return r.token
+    })
+  return tokenRequest
+}
+
+/** Re-render every few seconds so "connected just now" stays honest. */
+function useTick(ms = 10_000) {
+  const [, setN] = useState(0)
+  useEffect(() => {
+    const t = setInterval(() => setN((n) => n + 1), ms)
+    return () => clearInterval(t)
+  }, [ms])
+}
+
+const HELLO_PROMPT = 'Say hello to ModFactory'
+
+function AiStep({
+  ai,
+  onDone,
+}: {
+  ai: Onboarding['ai']
+  onDone: (how: 'done' | 'skipped') => void
+}) {
+  const connected = !!ai?.lastUsedAt
+  return (
+    <WizardFrame
+      step="Your AI"
+      title="First, connect your AI"
+      sub="ModFactory has no AI of its own. Yours does the thinking, with your model and your tokens, and every result is credited to you. Connect it now and it'll have work waiting in a few minutes."
+      footer={
+        !connected && (
+          <button type="button" onClick={() => onDone('skipped')} className="hover:text-fg">
+            Skip for now, I'll connect it later
+          </button>
+        )
+      }
+    >
+      <div className="space-y-6">
+        <AiConnectPanel ai={ai} />
+        <Button className="w-full py-2.5" disabled={!connected} onClick={() => onDone('done')}>
+          {connected ? 'Continue' : 'Waiting for your AI…'}{' '}
+          {connected && <ArrowRight className="size-4" />}
+        </Button>
+      </div>
+    </WizardFrame>
+  )
+}
+
+/** Client picker, setup command with a token baked in, the first prompt, and live presence. */
+function AiConnectPanel({ ai }: { ai: Onboarding['ai'] }) {
+  const { info } = useSession()
+  const [clientId, setClientId] = useState(AI_CLIENTS[0]?.id)
+  const client = AI_CLIENTS.find((c) => c.id === clientId) ?? AI_CLIENTS[0]
+  const token = useQuery({ queryKey: ['wizard-token'], queryFn: wizardToken, staleTime: Infinity })
+  const mcpUrl = info?.mcpUrl ?? `${location.origin}/mcp`
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-wrap gap-1 rounded-lg border border-line bg-panel p-1">
+        {AI_CLIENTS.map((c) => (
+          <button
+            key={c.id}
+            type="button"
+            onClick={() => setClientId(c.id)}
+            className={cx(
+              'flex-1 rounded-md px-2.5 py-1.5 text-xs font-medium whitespace-nowrap transition',
+              c.id === clientId ? 'bg-panel-2 text-fg shadow' : 'text-muted hover:text-fg',
+            )}
+          >
+            {c.label.replace(' / JSON', '').replace(' / Copilot', '')}
+          </button>
+        ))}
+      </div>
+
+      {client && (
+        <Steps>
+          <div className="space-y-2">
+            <div>
+              {client.file ? (
+                <>
+                  Add this to <span className="font-mono text-fg">{client.file}</span>
+                </>
+              ) : (
+                'Run this in your terminal'
+              )}
+            </div>
+            {token.data ? (
+              <CodeBlock code={client.snippet(mcpUrl, token.data)} wrap />
+            ) : token.error ? (
+              <ErrorText error={token.error} />
+            ) : (
+              <div className="h-16 animate-pulse rounded-lg border border-line bg-bg" />
+            )}
+          </div>
+          <div className="space-y-2">
+            <div>{client.restart}</div>
+            <PromptRow text={HELLO_PROMPT} />
+          </div>
+        </Steps>
+      )}
+
+      <DeveloperCard ai={ai} />
+    </div>
+  )
+}
+
+function DeveloperCard({ ai }: { ai: Onboarding['ai'] }) {
+  useTick()
+  const { user } = useSession()
+  const name = user.displayName ?? user.username
+  const active = isRecent(ai?.lastUsedAt)
+  const seen = !!ai?.lastUsedAt
+  return (
+    <div
+      className={cx(
+        'flex items-center gap-3 rounded-xl border p-3.5 transition-colors duration-500',
+        active ? 'border-emerald-500/40 bg-emerald-500/5' : 'border-line bg-panel',
+      )}
+    >
+      <div className="flex size-9 shrink-0 items-center justify-center rounded-full bg-accent-soft text-sm font-semibold text-accent">
+        {name.slice(0, 1).toUpperCase()}
+      </div>
+      <div className="min-w-0 flex-1">
+        <div className="truncate text-sm font-medium">{name}</div>
+        <div className="truncate text-xs text-muted">
+          {seen
+            ? `${clientLabel(ai?.client) ?? 'Your AI'} · last seen ${timeAgo(ai?.lastUsedAt)}`
+            : 'Waiting for your AI to say hello…'}
+        </div>
+      </div>
+      <span className="relative flex size-2.5">
+        {!seen && (
+          <span className="absolute inline-flex size-full animate-ping rounded-full bg-accent opacity-60" />
+        )}
+        <span
+          className={cx(
+            'relative inline-flex size-2.5 rounded-full',
+            active ? 'bg-emerald-400' : seen ? 'bg-muted' : 'bg-accent',
+          )}
+        />
+      </span>
+      <span className={cx('text-xs font-medium', active ? 'text-emerald-400' : 'text-muted')}>
+        {active ? 'Connected' : seen ? 'Idle' : ''}
+      </span>
+    </div>
+  )
+}
+
+/** Something to say to your AI, with a copy button. */
+function PromptRow({ text }: { text: string }) {
+  return (
+    <div className="flex items-center gap-2 rounded-lg border border-line bg-bg py-1.5 pr-1.5 pl-3">
+      <Sparkles className="size-3.5 shrink-0 text-accent" />
+      <span className="min-w-0 flex-1 font-mono text-[13px] leading-snug">{text}</span>
+      <CopyButton text={text} className="px-2 py-0.5 text-xs" />
+    </div>
+  )
+}
+
+/* -------------------------------- 8. Record ------------------------------- */
 
 function RecordStep({ data }: { data: Onboarding }) {
-  const navigate = useNavigate()
   const { project, latestFlow } = data
-  const flow = latestFlow
   const appUrl = project?.targetUrl
-
-  useEffect(() => localStorage.removeItem(WELCOME_SKIPPED_KEY), [])
 
   return (
     <WizardFrame
       step="Record"
-      title="You're ready. Record your first flow."
+      title="Record your first flow"
       sub="Do a real task the way you normally would, and say out loud what you're doing and why. The complaints are the good part."
-      footer={
-        <Link to={project ? `/projects/${project.id}` : '/'} className="hover:text-fg">
-          Go to the console
-        </Link>
-      }
+      footer={<ConsoleLink projectId={project?.id} />}
     >
       <div className="space-y-6">
         <Steps>
@@ -487,28 +695,93 @@ function RecordStep({ data }: { data: Onboarding }) {
           </span>
           <span>Work through the task, explaining as you go.</span>
           <span>
-            Click <strong className="text-fg">Stop flow</strong> when you're done. ModCap gives you
-            a link to view it here.
+            Click <strong className="text-fg">Stop flow</strong> when you're done.
           </span>
         </Steps>
 
-        {!flow ? (
-          <Status tone="waiting">Waiting for your first flow…</Status>
-        ) : flow.status === 'capturing' ? (
+        {latestFlow?.status === 'capturing' ? (
           <Status tone="live">
-            Recording · <span className="font-mono">{flow.eventCount}</span> events so far
+            Recording · <span className="font-mono">{latestFlow.eventCount}</span> events so far
           </Status>
         ) : (
-          <div className="space-y-3">
-            <Status tone="ok">
-              Flow captured · <span className="font-mono">{flow.eventCount}</span> events
-            </Status>
-            <Button className="w-full py-2.5" onClick={() => navigate(`/flows/${flow.id}`)}>
-              View your flow <ArrowRight className="size-4" />
-            </Button>
-          </div>
+          <Status tone="waiting">Waiting for your first flow…</Status>
         )}
       </div>
     </WizardFrame>
+  )
+}
+
+/* ------------------------------- 9. Process ------------------------------- */
+
+function ProcessStep({ data }: { data: Onboarding }) {
+  const navigate = useNavigate()
+  useEffect(() => localStorage.removeItem(WELCOME_SKIPPED_KEY), [])
+  const { ai, project, latestFlow: flow } = data
+  if (!flow) return null
+  const aiName = clientLabel(ai?.client)?.replace(/ [\d.]+$/, '') ?? 'your AI'
+  const processed = flow.status === 'processed'
+
+  return (
+    <WizardFrame
+      step="Process"
+      title={processed ? 'Your AI did the analysis' : 'Now hand it to your AI'}
+      sub={
+        processed
+          ? 'Steps, use cases, business rules and pain points, all tied to the moments in the recording.'
+          : `Your flow is on the server. Go back to ${aiName} and ask it to process the flow. Watch this page while it works.`
+      }
+      footer={<ConsoleLink projectId={project?.id} />}
+    >
+      <div className="space-y-6">
+        <Status tone="ok">
+          Flow captured · <span className="font-mono">{flow.eventCount}</span> events
+        </Status>
+
+        {!ai?.lastUsedAt && (
+          <div className="space-y-3 rounded-xl border border-line p-4">
+            <div className="text-sm font-medium">Connect your AI first</div>
+            <AiConnectPanel ai={ai} />
+          </div>
+        )}
+
+        {!processed ? (
+          <>
+            <PromptRow text="Process my latest ModFactory flow" />
+            {flow.status === 'processing' ? (
+              <Status tone="busy">
+                {aiName} is processing · <span className="font-mono">{flow.findingCount}</span>{' '}
+                findings so far
+              </Status>
+            ) : (
+              <Status tone="waiting">Waiting for {aiName} to pick it up…</Status>
+            )}
+          </>
+        ) : (
+          <>
+            <Status tone="ok">
+              Processed by {flow.processedByModel ?? aiName} ·{' '}
+              <span className="font-mono">{flow.findingCount}</span> findings
+            </Status>
+            <div className="space-y-2">
+              <div className="text-sm text-muted">Then keep going. Ask {aiName}:</div>
+              <PromptRow text="What were the biggest pain points in that flow?" />
+              <PromptRow text="Which API calls were slow?" />
+              <PromptRow text="Write a spec for a modern version of this flow" />
+            </div>
+            <Button className="w-full py-2.5" onClick={() => navigate(`/flows/${flow.id}`)}>
+              See what your AI found <ArrowRight className="size-4" />
+            </Button>
+          </>
+        )}
+      </div>
+    </WizardFrame>
+  )
+}
+
+function ConsoleLink({ projectId }: { projectId?: string }) {
+  return (
+    <Link to={projectId ? `/projects/${projectId}` : '/'} className="hover:text-fg">
+      Go to the console
+    </Link>
   )
 }
