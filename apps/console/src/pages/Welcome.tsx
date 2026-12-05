@@ -717,17 +717,21 @@ function AiConnectPanel({ ai }: { ai: Onboarding['ai'] }) {
               )}
             </div>
             {token.data ? (
-              <CodeBlock code={client.snippet(mcpUrl, token.data)} wrap />
+              <CodeBlock code={client.snippet(mcpUrl, token.data, HELLO_PROMPT)} wrap />
             ) : token.error ? (
               <ErrorText error={token.error} />
             ) : (
               <div className="h-16 animate-pulse rounded-lg border border-line bg-bg" />
             )}
           </div>
-          <div className="space-y-2">
-            <div>{client.restart}</div>
-            <PromptRow text={HELLO_PROMPT} />
-          </div>
+          {client.launched ? (
+            <div>{client.launched}</div>
+          ) : (
+            <div className="space-y-2">
+              <div>{client.restart}</div>
+              <PromptRow text={HELLO_PROMPT} />
+            </div>
+          )}
         </Steps>
       )}
 

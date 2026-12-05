@@ -7,7 +7,13 @@ export type AiClient = {
   note?: string
   /** What to do after adding the config, before asking the AI anything. */
   restart: string
-  snippet: (url: string, token: string) => string
+  /**
+   * The setup text. With `launch`, clients that can start with a prompt (Claude Code) also
+   * start a session and send it, so one paste does everything.
+   */
+  snippet: (url: string, token: string, launch?: string) => string
+  /** The snippet starts the AI and sends `launch` itself. What to tell the user instead of `restart`. */
+  launched?: string
 }
 
 export const AI_CLIENTS: AiClient[] = [
@@ -15,10 +21,17 @@ export const AI_CLIENTS: AiClient[] = [
     id: 'claude-code',
     label: 'Claude Code',
     restart: 'Start a new Claude Code session (run claude), then ask:',
-    note: 'Run in your terminal. Add --scope project to share the server (not the token) with your repo.',
-    snippet: (url, token) =>
-      // Remove first, so re-running after a reset or a new token just works.
-      `claude mcp remove modfactory 2>/dev/null\nclaude mcp add --transport http modfactory ${url} \\\n  --header "Authorization: Bearer ${token}"`,
+    launched:
+      "The last line opens Claude Code and says hello for you. When it asks to use ModFactory's hello tool, choose Yes.",
+    note: 'Added for your user, so it works in every project. The token stays in ~/.claude.json, never in a repo.',
+    snippet: (url, token, launch) =>
+      [
+        // Remove any earlier entry first, so re-running after a reset or a new token just works.
+        'claude mcp remove --scope local modfactory 2>/dev/null; claude mcp remove --scope user modfactory 2>/dev/null',
+        // User scope: local (the default) only applies in the folder where you ran it.
+        `claude mcp add --scope user --transport http modfactory ${url} \\\n  --header "Authorization: Bearer ${token}"`,
+        ...(launch ? [`claude "${launch}"`] : []),
+      ].join('\n'),
   },
   {
     id: 'json',
