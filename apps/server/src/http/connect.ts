@@ -1,0 +1,109 @@
+/**
+ * /connect?code=482913 — one-click ModCap setup.
+ *
+ * The page carries its config in <meta name="modfactory-config">. ModCap's content
+ * script spots the tag, says hello, and on "Connect" asks the user to confirm in an
+ * extension-owned window before it saves anything. See docs/ for the threat model.
+ */
+import { CONNECT_META_NAME, type ConnectConfig, PAGE_MSG } from '@modfactory/shared'
+import { Hono } from 'hono'
+import { html, raw } from 'hono/html'
+import { config } from '../config.ts'
+import * as domain from '../domain.ts'
+
+export const connect = new Hono()
+
+connect.get('/', (c) => {
+  const code = c.req.query('code')?.trim()
+  const participant = code ? domain.findParticipantByCode(code) : undefined
+  const project = participant ? domain.getProject(participant.projectId) : undefined
+
+  const cfg: ConnectConfig = {
+    v: 1,
+    serverUrl: config.publicUrl,
+    ...(project && { project: { id: project.id, name: project.name } }),
+    ...(participant && {
+      participant: { name: participant.name, role: participant.role },
+      code: participant.code,
+    }),
+  }
+  const installUrl = config.modcapInstallUrl
+
+  return c.html(html`<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="${CONNECT_META_NAME}" content="${JSON.stringify(cfg)}" />
+  <title>Connect ModCap · ModFactory</title>
+  <style>
+    :root { color-scheme: light dark; --accent: #7c5cff; font-family: ui-sans-serif, system-ui, sans-serif; }
+    body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: Canvas; }
+    main { max-width: 440px; padding: 2.5rem; border: 1px solid color-mix(in srgb, CanvasText 15%, transparent); border-radius: 16px; }
+    h1 { margin: 0 0 .25rem; font-size: 1.4rem; } .muted { opacity: .7; }
+    .who { margin: 1.25rem 0; padding: 1rem; border-radius: 12px; background: color-mix(in srgb, var(--accent) 12%, transparent); }
+    .status { display: flex; gap: .5rem; align-items: center; margin: 1rem 0; }
+    .dot { width: .6rem; height: .6rem; border-radius: 50%; background: #aaa; }
+    .ok .dot { background: #22c55e; } .bad .dot { background: #ef4444; }
+    button, .btn { font: inherit; padding: .7rem 1.2rem; border-radius: 10px; border: 0; background: var(--accent); color: white; cursor: pointer; text-decoration: none; display: inline-block; }
+    button[disabled] { opacity: .5; cursor: default; } code { font-size: .9em; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Connect ModCap</h1>
+  <p class="muted">Link this browser to ModFactory at <code>${config.publicUrl}</code></p>
+  ${
+    participant && project
+      ? html`<div class="who"><strong>${participant.name}</strong>${participant.role ? html` · ${participant.role}` : ''}<br /><span class="muted">${project.name}</span></div>`
+      : html`<p class="who">${code ? 'That code was not found. Ask your ModFactory admin for a new link.' : 'No participant code in this link.'}</p>`
+  }
+  <div id="status" class="status"><span class="dot"></span><span id="status-text">Looking for ModCap…</span></div>
+  <button id="connect" hidden ${participant ? '' : 'disabled'}>Connect</button>
+  <div id="install" hidden>
+    <p>ModCap is not installed, or it is disabled. Install it, or turn it on in <code>chrome://extensions</code>, then reload this page.</p>
+    ${installUrl ? html`<a class="btn" href="${installUrl}" target="_blank" rel="noopener">Install ModCap</a>` : html`<p class="muted">Developer build: run <code>npm run build:modcap</code> and load <code>apps/modcap/.output/chrome-mv3</code> unpacked.</p>`}
+  </div>
+  <p id="result" hidden></p>
+</main>
+<script type="module">
+  const MSG = ${raw(JSON.stringify(PAGE_MSG))};
+  const $ = (id) => document.getElementById(id);
+  let detected = false;
+
+  window.addEventListener('message', (e) => {
+    if (e.source !== window || e.data?.source !== 'modcap') return;
+    if (e.data.type === MSG.hello) {
+      detected = true;
+      $('status').className = 'status ok';
+      $('status-text').textContent = 'ModCap ' + e.data.version + ' detected' + (e.data.linked ? ' (already linked: connecting again will relink it)' : '');
+      $('connect').hidden = false;
+      $('install').hidden = true;
+    }
+    if (e.data.type === MSG.connectResult) {
+      $('result').hidden = false;
+      $('result').textContent = e.data.ok
+        ? 'Connected as ' + e.data.participantName + '. You can close this tab.'
+        : (e.data.error || 'Not connected.');
+      $('connect').disabled = !!e.data.ok;
+    }
+  });
+
+  const ping = () => window.postMessage({ source: 'modfactory-page', type: MSG.ping }, location.origin);
+  ping();
+  setTimeout(ping, 300);
+  setTimeout(() => {
+    if (detected) return;
+    $('status').className = 'status bad';
+    $('status-text').textContent = 'Not installed or disabled';
+    $('install').hidden = false;
+  }, 1200);
+
+  $('connect').addEventListener('click', () => {
+    window.postMessage({ source: 'modfactory-page', type: MSG.connect }, location.origin);
+  });
+</script>
+</body>
+</html>`)
+})

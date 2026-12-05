@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>ModCap</title>
+  </head>
+  <body style="width: 320px">
+    <main>
+      <header>
+        <img src="/icon/48.png" alt="" />
+        <h1>ModCap</h1>
+        <span class="ver" id="version"></span>
+      </header>
+
+      <form id="link-view" hidden>
+        <p class="muted small" style="margin: 0">Enter the participant code from your ModFactory admin.</p>
+        <label for="code">Participant code</label>
+        <input id="code" class="code" inputmode="numeric" autocomplete="off" maxlength="12" required placeholder="000000" />
+        <label for="server">ModFactory server</label>
+        <input id="server" autocomplete="url" required />
+        <button id="link-btn" type="submit">Link</button>
+        <p class="error" id="link-error" hidden></p>
+      </form>
+
+      <section id="linked-view" hidden>
+        <div class="card">
+          <div class="row">
+            <strong id="who"></strong>
+            <span class="rec" id="rec" hidden>REC</span>
+          </div>
+          <div class="muted small" id="role"></div>
+          <div class="small" id="project" style="margin-top: 6px"></div>
+          <div class="muted small" id="server-label"></div>
+        </div>
+        <div id="flow-stats" hidden>
+          <div class="timer" id="timer">00:00</div>
+          <div class="muted small" style="text-align: center" id="events"></div>
+        </div>
+        <button id="flow-btn" type="button">Start flow</button>
+        <p class="muted small" id="voice-note">Voice narration isn't wired up yet. Clicks, inputs, pages, network calls and screenshots are captured.</p>
+        <p class="error" id="flow-error" hidden></p>
+        <div class="footer"><button id="unlink" type="button" class="link">Unlink this browser</button></div>
+      </section>
+    </main>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

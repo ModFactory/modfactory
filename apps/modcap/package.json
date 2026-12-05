@@ -1,0 +1,18 @@
+{
+  "name": "@modfactory/modcap",
+  "version": "0.1.0",
+  "private": true,
+  "description": "ModCap: the ModFactory browser extension. Captures how your legacy app is really used.",
+  "type": "module",
+  "scripts": {
+    "dev": "wxt",
+    "build": "wxt build",
+    "zip": "wxt zip",
+    "icons": "node scripts/icons.mjs",
+    "typecheck": "wxt prepare && tsc --noEmit"
+  },
+  "devDependencies": {
+    "@modfactory/shared": "*",
+    "wxt": "^0.21.5"
+  }
+}

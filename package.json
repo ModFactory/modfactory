@@ -1,0 +1,40 @@
+{
+  "name": "modfactory",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Capture how legacy apps are really used, and hand it to your AI as structured context over MCP.",
+  "homepage": "https://modfactory.dev",
+  "repository": "github:modfactory/modfactory",
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "npm run build:app && npm run start -w @modfactory/server",
+    "dev": "concurrently -k -n server,console,modcap -c blue,magenta,green \"npm run dev -w @modfactory/server\" \"npm run dev -w @modfactory/console\" \"npm run dev -w @modfactory/modcap\"",
+    "dev:app": "concurrently -k -n server,console -c blue,magenta \"npm run dev -w @modfactory/server\" \"npm run dev -w @modfactory/console\"",
+    "build": "npm run build --workspaces --if-present",
+    "build:app": "npm run build -w @modfactory/console && npm run build -w @modfactory/server",
+    "build:modcap": "npm run build -w @modfactory/modcap",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "test": "vitest run",
+    "lint": "biome check .",
+    "format": "biome check --write ."
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.10",
+    "@types/node": "^24.0.0",
+    "concurrently": "^10.1.0",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2"
+  },
+  "allowScripts": {
+    "esbuild": true,
+    "better-sqlite3": true,
+    "fsevents": false
+  }
+}

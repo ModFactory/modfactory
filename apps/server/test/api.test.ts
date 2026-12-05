@@ -1,0 +1,129 @@
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { beforeAll, describe, expect, it } from 'vitest'
+
+// Isolated data dir per test run; must be set before the server modules load.
+process.env.MODFACTORY_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'modfactory-test-'))
+process.env.MODFACTORY_LOG = '0'
+
+const { runMigrations } = await import('../src/db/index.ts')
+const { createApp } = await import('../src/http/app.ts')
+runMigrations()
+const app = createApp()
+
+const json = (body: unknown, headers: Record<string, string> = {}) => ({
+  method: 'POST',
+  headers: { 'content-type': 'application/json', ...headers },
+  body: JSON.stringify(body),
+})
+
+describe('participant link → capture → MCP processing', () => {
+  let cookie = ''
+  let code = ''
+  let extToken = ''
+  let flowId = ''
+
+  beforeAll(async () => {
+    // app.request() has no socket, so setup's localhost check needs a real connection;
+    // create the owner directly instead.
+    const { db, schema } = await import('../src/db/index.ts')
+    const { hashPassword } = await import('../src/lib/crypto.ts')
+    db.insert(schema.users)
+      .values({
+        id: 'usr_test',
+        username: 'admin',
+        displayName: 'Test Admin',
+        passwordHash: await hashPassword('password123'),
+        role: 'owner',
+      })
+      .run()
+    const login = await app.request(
+      '/api/auth/login',
+      json({ username: 'admin', password: 'password123' }),
+    )
+    expect(login.status).toBe(200)
+    cookie = login.headers.get('set-cookie')?.split(';')[0] ?? ''
+  })
+
+  it('creates a project and participant with a 6-digit code', async () => {
+    const p = await (
+      await app.request('/api/projects', json({ name: 'Customer Maintenance' }, { cookie }))
+    ).json()
+    const res = await app.request(
+      `/api/projects/${p.project.id}/participants`,
+      json({ name: 'Susan', role: 'AP' }, { cookie }),
+    )
+    const body = await res.json()
+    code = body.participant.code
+    expect(code).toMatch(/^\d{6}$/)
+    expect(body.connectUrl).toContain(`/connect?code=${code}`)
+  })
+
+  it('links ModCap with the code and records a flow', async () => {
+    const link = await (await app.request('/api/ext/link', json({ code }))).json()
+    extToken = link.token
+    expect(link.participant.name).toBe('Susan')
+    const auth = { authorization: `Bearer ${extToken}` }
+
+    flowId = (await (await app.request('/api/ext/flows', json({}, auth))).json()).flowId
+    const events = [
+      { t: 0, type: 'navigation', url: 'https://legacy95.modfactory.dev/' },
+      { t: 900, type: 'transcript', text: 'I always forget which folder' },
+    ]
+    expect(
+      (await app.request(`/api/ext/flows/${flowId}/events`, json({ fromSeq: 0, events }, auth)))
+        .status,
+    ).toBe(200)
+    // Retrying the same batch is a no-op.
+    await app.request(`/api/ext/flows/${flowId}/events`, json({ fromSeq: 0, events }, auth))
+    await app.request(`/api/ext/flows/${flowId}/stop`, json({}, auth))
+
+    const flow = await (await app.request(`/api/flows/${flowId}`, { headers: { cookie } })).json()
+    expect(flow.flow.status).toBe('unprocessed')
+    expect(flow.flow.eventCount).toBe(2)
+  })
+
+  it('rejects MCP calls without a token', async () => {
+    const res = await app.request('/mcp', json({ jsonrpc: '2.0', id: 1, method: 'tools/list' }))
+    expect(res.status).toBe(401)
+  })
+
+  it('lets an AI process the flow over MCP, with attribution', async () => {
+    const { token } = await (
+      await app.request('/api/tokens', json({ name: 'test' }, { cookie }))
+    ).json()
+    const call = async (name: string, args: Record<string, unknown>) => {
+      const res = await app.request(
+        '/mcp',
+        json(
+          { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } },
+          { authorization: `Bearer ${token}`, accept: 'application/json, text/event-stream' },
+        ),
+      )
+      const body = await res.json()
+      return { isError: !!body.result?.isError, data: JSON.parse(body.result.content[0].text) }
+    }
+
+    const started = await call('start_processing', { flowId })
+    expect(started.data.instructions).toContain('Processing a ModFactory flow')
+    expect(started.data.transcript).toHaveLength(1)
+
+    const pain = await call('add_pain_point', {
+      flowId,
+      title: 'Hard to find the invoices folder',
+      severity: 'high',
+      eventRefs: [1],
+      model: 'Test Model',
+    })
+    expect(pain.data.id).toMatch(/^fnd_/)
+
+    const done = await call('complete_processing', {
+      flowId,
+      model: 'Test Model',
+      title: 'Create invoice',
+      summary: 'Test.',
+    })
+    expect(done.data.processed).toContain('by Test Model, run by Test Admin')
+  })
+})

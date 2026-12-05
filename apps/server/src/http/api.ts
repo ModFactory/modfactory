@@ -1,0 +1,296 @@
+/** Console API: everything the admin web app calls. Session-cookie auth. */
+import fs from 'node:fs'
+import { zValidator } from '@hono/zod-validator'
+import { FindingKind, FlowStatus, MCP_PATH } from '@modfactory/shared'
+import { count, desc, eq } from 'drizzle-orm'
+import { Hono } from 'hono'
+import { streamSSE } from 'hono/streaming'
+import { z } from 'zod'
+import { config } from '../config.ts'
+import { db, now, schema } from '../db/index.ts'
+import * as domain from '../domain.ts'
+import { bus } from '../lib/bus.ts'
+import { hashPassword, hashToken, verifyPassword } from '../lib/crypto.ts'
+import { newId, newSecret } from '../lib/ids.ts'
+import { VERSION } from '../version.ts'
+import {
+  type Env,
+  endSession,
+  isLocalRequest,
+  requireUser,
+  sessionUser,
+  startSession,
+} from './auth.ts'
+
+const actorOf = (user: Env['Variables']['user']): domain.Actor => ({
+  userId: user.id,
+  displayName: user.displayName ?? user.username,
+})
+
+const userCount = () => db.select({ n: count() }).from(schema.users).get()?.n ?? 0
+
+export const api = new Hono<Env>()
+
+/* ------------------------- public: info, setup ----------------------- */
+
+api.get('/info', (c) =>
+  c.json({
+    name: 'ModFactory',
+    version: VERSION,
+    publicUrl: config.publicUrl,
+    mcpUrl: `${config.publicUrl}${MCP_PATH}`,
+    modcapInstallUrl: config.modcapInstallUrl || null,
+  }),
+)
+
+/**
+ * First run: no users yet. Only a request from this machine may claim ownership,
+ * so a server exposed on a network cannot be taken over by a stranger.
+ */
+api.get('/setup', (c) => c.json({ needsSetup: userCount() === 0, isLocal: isLocalRequest(c) }))
+
+const Credentials = z.object({
+  username: z.string().trim().min(2).max(64),
+  password: z.string().min(8).max(200),
+  displayName: z.string().trim().max(100).optional(),
+})
+
+api.post('/setup', zValidator('json', Credentials), async (c) => {
+  if (userCount() > 0) return c.json({ error: 'Setup is already complete' }, 409)
+  if (!isLocalRequest(c))
+    return c.json({ error: 'Setup must be done from the machine running ModFactory' }, 403)
+  const body = c.req.valid('json')
+  const id = newId('usr')
+  db.insert(schema.users)
+    .values({
+      id,
+      username: body.username,
+      displayName: body.displayName || body.username,
+      passwordHash: await hashPassword(body.password),
+      role: 'owner',
+    })
+    .run()
+  startSession(c, id)
+  return c.json({ ok: true })
+})
+
+api.post(
+  '/auth/login',
+  zValidator('json', Credentials.pick({ username: true, password: true })),
+  async (c) => {
+    const { username, password } = c.req.valid('json')
+    const user = db.select().from(schema.users).where(eq(schema.users.username, username)).get()
+    if (!user || !(await verifyPassword(password, user.passwordHash))) {
+      return c.json({ error: 'Wrong username or password' }, 401)
+    }
+    startSession(c, user.id)
+    return c.json({ ok: true })
+  },
+)
+
+api.post('/auth/logout', (c) => {
+  endSession(c)
+  return c.json({ ok: true })
+})
+
+api.get('/auth/me', (c) => {
+  const user = sessionUser(c)
+  return user ? c.json({ user }) : c.json({ error: 'Not signed in' }, 401)
+})
+
+/* ---------------------------- authed below --------------------------- */
+
+api.use('/projects/*', requireUser)
+api.use('/projects', requireUser)
+api.use('/flows/*', requireUser)
+api.use('/flows', requireUser)
+api.use('/participants/*', requireUser)
+api.use('/findings', requireUser)
+api.use('/blobs/*', requireUser)
+api.use('/tokens/*', requireUser)
+api.use('/tokens', requireUser)
+api.use('/stream', requireUser)
+
+api.get('/projects', (c) => c.json({ projects: domain.listProjects() }))
+
+api.post(
+  '/projects',
+  zValidator(
+    'json',
+    z.object({
+      name: z.string().trim().min(1).max(200),
+      targetUrl: z.url().optional().or(z.literal('')),
+      description: z.string().max(2000).optional(),
+    }),
+  ),
+  (c) => {
+    const body = c.req.valid('json')
+    const project = domain.createProject(
+      { ...body, targetUrl: body.targetUrl || null },
+      actorOf(c.get('user')),
+    )
+    return c.json({ project }, 201)
+  },
+)
+
+api.get('/projects/:id', (c) => {
+  const project = domain.getProject(c.req.param('id'))
+  return c.json({
+    project,
+    participants: domain.listParticipants(project.id),
+    flows: domain.listFlows({ projectId: project.id }),
+  })
+})
+
+api.post(
+  '/projects/:id/participants',
+  zValidator(
+    'json',
+    z.object({
+      name: z.string().trim().min(1).max(200),
+      role: z.string().trim().max(200).optional(),
+    }),
+  ),
+  (c) => {
+    const participant = domain.createParticipant(c.req.param('id'), c.req.valid('json'))
+    return c.json(
+      { participant, connectUrl: `${config.publicUrl}/connect?code=${participant.code}` },
+      201,
+    )
+  },
+)
+
+api.delete('/participants/:id', (c) => {
+  db.delete(schema.participants)
+    .where(eq(schema.participants.id, c.req.param('id')))
+    .run()
+  return c.json({ ok: true })
+})
+
+/** Unlink: the extension's token stops working and the participant must re-enter their code. */
+api.post('/participants/:id/unlink', (c) => {
+  db.update(schema.participants)
+    .set({ extTokenHash: null, linkedAt: null })
+    .where(eq(schema.participants.id, c.req.param('id')))
+    .run()
+  return c.json({ ok: true })
+})
+
+api.get(
+  '/flows',
+  zValidator(
+    'query',
+    z.object({ projectId: z.string().optional(), status: FlowStatus.optional() }),
+  ),
+  (c) => c.json({ flows: domain.listFlows(c.req.valid('query')) }),
+)
+
+api.get('/flows/:id', (c) => {
+  const flow = domain.getFlow(c.req.param('id'))
+  return c.json({ flow, findings: domain.listFindings({ flowId: flow.id }) })
+})
+
+api.get(
+  '/flows/:id/events',
+  zValidator(
+    'query',
+    z.object({
+      after: z.coerce.number().int().optional(),
+      limit: z.coerce.number().int().max(1000).optional(),
+      types: z.string().optional(),
+    }),
+  ),
+  (c) => {
+    const q = c.req.valid('query')
+    const events = domain.getFlowEvents(c.req.param('id'), {
+      afterSeq: q.after,
+      limit: q.limit ?? 500,
+      types: q.types?.split(',').filter(Boolean),
+    })
+    return c.json({ events })
+  },
+)
+
+api.get(
+  '/findings',
+  zValidator(
+    'query',
+    z.object({
+      projectId: z.string().optional(),
+      flowId: z.string().optional(),
+      kind: FindingKind.optional(),
+    }),
+  ),
+  (c) => c.json({ findings: domain.listFindings(c.req.valid('query')) }),
+)
+
+api.get('/blobs/:id', (c) => {
+  const blob = domain.getBlob(c.req.param('id'))
+  const body = fs.readFileSync(blob.absPath)
+  return c.body(body, 200, {
+    'content-type': blob.mime,
+    'cache-control': 'private, max-age=31536000, immutable',
+  })
+})
+
+/* ----------------------- MCP personal access tokens ------------------ */
+
+api.get('/tokens', (c) => {
+  const tokens = db
+    .select({
+      id: schema.mcpTokens.id,
+      name: schema.mcpTokens.name,
+      lastUsedAt: schema.mcpTokens.lastUsedAt,
+      revokedAt: schema.mcpTokens.revokedAt,
+      createdAt: schema.mcpTokens.createdAt,
+    })
+    .from(schema.mcpTokens)
+    .where(eq(schema.mcpTokens.userId, c.get('user').id))
+    .orderBy(desc(schema.mcpTokens.createdAt))
+    .all()
+  return c.json({ tokens })
+})
+
+api.post(
+  '/tokens',
+  zValidator('json', z.object({ name: z.string().trim().min(1).max(100) })),
+  (c) => {
+    const token = newSecret('mcp')
+    const id = newId('tok')
+    db.insert(schema.mcpTokens)
+      .values({
+        id,
+        userId: c.get('user').id,
+        name: c.req.valid('json').name,
+        tokenHash: hashToken(token),
+      })
+      .run()
+    // The plaintext token is returned once and never stored.
+    return c.json({ id, token, mcpUrl: `${config.publicUrl}${MCP_PATH}` }, 201)
+  },
+)
+
+api.delete('/tokens/:id', (c) => {
+  db.update(schema.mcpTokens)
+    .set({ revokedAt: now() })
+    .where(eq(schema.mcpTokens.id, c.req.param('id')))
+    .run()
+  return c.json({ ok: true })
+})
+
+/* --------------------------- live updates (SSE) ---------------------- */
+
+api.get('/stream', (c) =>
+  streamSSE(c, async (stream) => {
+    const unsubscribe = bus.subscribe((event) => {
+      void stream.writeSSE({ event: event.type, data: JSON.stringify(event) })
+    })
+    stream.onAbort(unsubscribe)
+    await stream.writeSSE({ event: 'ready', data: '{}' })
+    while (!stream.aborted) {
+      await stream.sleep(25_000)
+      await stream.writeSSE({ event: 'ping', data: '{}' })
+    }
+    unsubscribe()
+  }),
+)

@@ -1,0 +1,91 @@
+import '@/lib/ui.css'
+import { type PublicState, type Result, sendToBackground } from '@/lib/messages'
+import { VOICE_CAPTURE_AVAILABLE } from '@/lib/voice'
+
+const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
+
+const showError = (id: string, message: string | null) => {
+  const el = $(id)
+  el.hidden = !message
+  el.textContent = message ?? ''
+}
+
+const fmt = (ms: number) => {
+  const s = Math.max(0, Math.floor(ms / 1000))
+  const mm = String(Math.floor(s / 60)).padStart(2, '0')
+  const ss = String(s % 60).padStart(2, '0')
+  return s >= 3600 ? `${Math.floor(s / 3600)}:${mm.slice(-2)}:${ss}` : `${mm}:${ss}`
+}
+
+let busy = false
+
+function render(state: PublicState) {
+  $('version').textContent = `v${state.version}`
+  $('link-view').hidden = state.linked
+  $('linked-view').hidden = !state.linked
+  $('voice-note').hidden = VOICE_CAPTURE_AVAILABLE
+
+  if (!state.linked) {
+    const server = $<HTMLInputElement>('server')
+    if (!server.value) server.value = state.serverUrl
+    return
+  }
+
+  $('who').textContent = state.participant?.name ?? 'Participant'
+  $('role').textContent = state.participant?.role ?? ''
+  $('project').textContent = state.project ? `Project: ${state.project.name}` : ''
+  $('server-label').textContent = state.serverUrl
+
+  const flow = state.flow
+  $('rec').hidden = !flow
+  $('flow-stats').hidden = !flow
+  const btn = $<HTMLButtonElement>('flow-btn')
+  btn.textContent = flow ? 'Stop flow' : 'Start flow'
+  btn.className = flow ? 'stop' : ''
+  btn.disabled = busy
+  if (flow) {
+    $('timer').textContent = fmt(Date.now() - flow.startedAt)
+    $('events').textContent =
+      `${flow.eventCount} events${flow.pending ? ` · ${flow.pending} sending` : ''}`
+  }
+  if (!busy) showError('flow-error', state.lastError)
+}
+
+async function refresh() {
+  render(await sendToBackground<PublicState>({ type: 'getState' }))
+}
+
+$('link-view').addEventListener('submit', async (e) => {
+  e.preventDefault()
+  const btn = $<HTMLButtonElement>('link-btn')
+  btn.disabled = true
+  showError('link-error', null)
+  const res = await sendToBackground<Result>({
+    type: 'link',
+    code: $<HTMLInputElement>('code').value,
+    serverUrl: $<HTMLInputElement>('server').value,
+  })
+  btn.disabled = false
+  if (!res.ok) showError('link-error', res.error)
+  await refresh()
+})
+
+$('flow-btn').addEventListener('click', async () => {
+  const state = await sendToBackground<PublicState>({ type: 'getState' })
+  busy = true
+  render(state)
+  const res = await sendToBackground<Result>({ type: state.flow ? 'stopFlow' : 'startFlow' })
+  busy = false
+  showError('flow-error', res.ok ? null : res.error)
+  await refresh()
+})
+
+$('unlink').addEventListener('click', async () => {
+  if (!confirm('Unlink this browser from ModFactory? You will need your participant code again.'))
+    return
+  await sendToBackground({ type: 'unlink' })
+  await refresh()
+})
+
+void refresh()
+setInterval(() => void refresh(), 1000)

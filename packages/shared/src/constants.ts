@@ -1,0 +1,33 @@
+/**
+ * Default port. 6633 spells "MODF" on a phone keypad.
+ * Override with MODFACTORY_PORT.
+ */
+export const DEFAULT_PORT = 6633
+
+export const DEFAULT_SERVER_URL = `http://localhost:${DEFAULT_PORT}`
+
+/** Path of the MCP endpoint on a ModFactory server. */
+export const MCP_PATH = '/mcp'
+
+/** Name of the <meta> tag the /connect page uses to hand config to ModCap. */
+export const CONNECT_META_NAME = 'modfactory-config'
+
+/** Header ModCap sends with every ingest call so the server can log versions. */
+export const MODCAP_VERSION_HEADER = 'x-modcap-version'
+
+/** Length of the participant code shown to admins and typed into ModCap. */
+export const PARTICIPANT_CODE_LENGTH = 6
+
+export const ID_PREFIX = {
+  user: 'usr',
+  session: 'ses',
+  token: 'tok',
+  project: 'prj',
+  participant: 'ptc',
+  flow: 'flw',
+  event: 'evt',
+  finding: 'fnd',
+  blob: 'blb',
+} as const
+
+export type IdPrefix = (typeof ID_PREFIX)[keyof typeof ID_PREFIX]

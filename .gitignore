@@ -1,0 +1,15 @@
+node_modules/
+dist/
+.output/
+.wxt/
+*.tsbuildinfo
+.env
+.env.*
+!.env.example
+.modfactory/
+*.db
+*.db-*
+.DS_Store
+coverage/
+*.log
+apps/modcap/.output/

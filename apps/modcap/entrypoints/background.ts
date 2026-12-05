@@ -1,0 +1,467 @@
+import { type CaptureEvent, ConnectConfig } from '@modfactory/shared'
+import { ApiError, api, normalizeServerUrl } from '@/lib/api'
+import type {
+  BgRequest,
+  CaptureStatus,
+  PendingConnect,
+  PublicState,
+  Result,
+  TabEvent,
+  TabPush,
+} from '@/lib/messages'
+import {
+  type FlowState,
+  getFlow,
+  getLink,
+  type LinkState,
+  loadQueue,
+  saveQueue,
+  setFlow,
+  setLink,
+} from '@/lib/storage'
+
+type QueuedEvent = CaptureEvent & { seq: number }
+
+const FLUSH_DELAY_MS = 2000
+const FLUSH_AT = 100
+const MAX_BATCH = 100
+const MAX_SCREENSHOTS_PER_BATCH = 8
+const SCREENSHOT_MIN_GAP_MS = 1000
+
+export default defineBackground(() => {
+  let queue: QueuedEvent[] = []
+  let queueLoaded = loadQueue<QueuedEvent>().then((q) => {
+    queue = q
+  })
+  let flushTimer: ReturnType<typeof setTimeout> | undefined
+  let flushing: Promise<void> | null = null
+  let backoffMs = 0
+  let lastError: string | null = null
+  let lastScreenshotAt = 0
+
+  /** Serializes flow-state read-modify-write across concurrent messages. */
+  let flowLock: Promise<unknown> = Promise.resolve()
+  const withFlow = <T>(fn: (flow: FlowState | null) => Promise<T>): Promise<T> => {
+    const next = flowLock.then(async () => fn(await getFlow()))
+    flowLock = next.catch(() => {})
+    return next
+  }
+
+  const pendingConnects = new Map<
+    string,
+    {
+      pending: PendingConnect
+      windowId?: number
+      resolve: (r: Result<{ participantName: string }>) => void
+    }
+  >()
+
+  /* ----------------------------- state ----------------------------- */
+
+  async function publicState(): Promise<PublicState> {
+    await queueLoaded
+    const [link, flow] = await Promise.all([getLink(), getFlow()])
+    return {
+      version: browser.runtime.getManifest().version,
+      serverUrl: link.serverUrl,
+      linked: !!link.token,
+      participant: link.participant,
+      project: link.project,
+      flow: flow
+        ? {
+            id: flow.id,
+            startedAt: flow.startedAt,
+            eventCount: flow.nextSeq,
+            pending: queue.length,
+          }
+        : null,
+      lastError,
+    }
+  }
+
+  async function setBadge(capturing: boolean) {
+    await browser.action.setBadgeText({ text: capturing ? 'REC' : '' })
+    if (capturing) await browser.action.setBadgeBackgroundColor({ color: '#ef4444' })
+  }
+
+  /** Returns false when the tab has no content script (chrome:// page, or not loaded yet). */
+  async function pushStatus(tabId: number, status: TabPush): Promise<boolean> {
+    return browser.tabs
+      .sendMessage(tabId, status)
+      .then(() => true)
+      .catch(() => false)
+  }
+
+  /** Tabs opened before ModCap was installed have no content scripts yet: inject them. */
+  async function ensureContentScripts(tabId: number) {
+    try {
+      await browser.scripting.executeScript({
+        target: { tabId },
+        files: ['/content-scripts/hooks.js'],
+        world: 'MAIN',
+      })
+      await browser.scripting.executeScript({
+        target: { tabId },
+        files: ['/content-scripts/content.js'],
+      })
+    } catch {
+      // Not injectable (chrome://, Web Store). Capture starts after the next navigation.
+    }
+  }
+
+  /* ------------------------------ link ------------------------------ */
+
+  async function link(
+    serverUrlInput: string,
+    code: string,
+  ): Promise<Result<{ participantName: string }>> {
+    const serverUrl = normalizeServerUrl(serverUrlInput)
+    try {
+      const res = await api.link(serverUrl, code.trim())
+      await setLink({
+        serverUrl,
+        token: res.token,
+        participant: res.participant,
+        project: res.project,
+      })
+      lastError = null
+      return { ok: true, participantName: res.participant.name }
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) }
+    }
+  }
+
+  async function unlink(): Promise<Result> {
+    if (await getFlow()) await stopFlow()
+    const current = await getLink()
+    await setLink({ ...current, token: null, participant: null, project: null })
+    return { ok: true }
+  }
+
+  /* ------------------------------ flows ----------------------------- */
+
+  async function startFlow(): Promise<Result> {
+    const link = await getLink()
+    if (!link.token) return { ok: false, error: 'Link ModCap to ModFactory first.' }
+    if (await getFlow()) return { ok: false, error: 'A flow is already being captured.' }
+    const [tab] = await browser.tabs.query({ active: true, currentWindow: true })
+    if (!tab?.id) return { ok: false, error: 'No active tab to capture.' }
+
+    const startedAt = Date.now()
+    try {
+      const { flowId } = await api.startFlow(link.serverUrl, link.token, {
+        startUrl: tab.url,
+        title: tab.title || undefined,
+        startedAt: new Date(startedAt).toISOString(),
+      })
+      await queueLoaded
+      queue = []
+      await saveQueue(queue)
+      await setFlow({ id: flowId, startedAt, nextSeq: 0, tabIds: [tab.id] })
+      lastError = null
+      await setBadge(true)
+      await enqueue(tab.id, [
+        { type: 'marker', label: 'Flow started', url: tab.url, ts: startedAt },
+      ])
+      // The injected content script asks for its status on load, so no push is needed after injecting.
+      if (!(await pushStatus(tab.id, { type: 'captureStatus', capturing: true, startedAt })))
+        await ensureContentScripts(tab.id)
+      void screenshot(tab.id)
+      return { ok: true }
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) }
+    }
+  }
+
+  async function stopFlow(): Promise<Result> {
+    if (!(await getFlow())) return { ok: true }
+    const link = await getLink()
+    await enqueue(null, [{ type: 'marker', label: 'Flow stopped', ts: Date.now() }])
+    // Take the flow out of storage atomically, so no tab can add events after the stop marker.
+    const flow = await withFlow(async (f) => {
+      await setFlow(null)
+      return f
+    })
+    if (!flow) return { ok: true }
+    await setBadge(false)
+    for (const tabId of flow.tabIds)
+      await pushStatus(tabId, { type: 'captureStatus', capturing: false, startedAt: null })
+
+    // Drain what's left, then tell the server we're done. The server refuses events after stop.
+    const total = flow.nextSeq
+    for (let attempt = 0; attempt < 5 && queue.some((e) => e.seq < total); attempt++) {
+      await flush(flow, link, true)
+      if (queue.length) await sleep(1000 * (attempt + 1))
+    }
+    if (queue.length) lastError = `${queue.length} events could not be sent and were dropped.`
+    queue = []
+    await saveQueue(queue)
+
+    if (link.token) {
+      try {
+        await api.stopFlow(link.serverUrl, link.token, flow.id, {
+          endedAt: new Date().toISOString(),
+          totalEvents: total,
+        })
+      } catch (err) {
+        lastError = err instanceof Error ? err.message : String(err)
+        return { ok: false, error: lastError }
+      }
+    }
+    return { ok: true }
+  }
+
+  /* ------------------------------ queue ----------------------------- */
+
+  /**
+   * Stamp events with seq and flow-relative t, queue them, and schedule a flush.
+   * tabId null means the event comes from the extension itself (markers).
+   */
+  async function enqueue(tabId: number | null, events: TabEvent[]) {
+    if (!events.length) return
+    await queueLoaded
+    await withFlow(async (flow) => {
+      if (!flow) return
+      if (tabId !== null && !flow.tabIds.includes(tabId)) return
+      for (const { ts, ...ev } of events) {
+        queue.push({
+          ...ev,
+          t: Math.max(0, Math.round(ts - flow.startedAt)),
+          seq: flow.nextSeq++,
+        } as QueuedEvent)
+      }
+      await setFlow(flow)
+    })
+    await saveQueue(queue)
+    scheduleFlush(queue.length >= FLUSH_AT ? 0 : FLUSH_DELAY_MS)
+  }
+
+  function scheduleFlush(delay: number) {
+    if (flushTimer) clearTimeout(flushTimer)
+    flushTimer = setTimeout(() => void flushNow(), Math.max(delay, backoffMs))
+  }
+
+  async function flushNow() {
+    const [flow, link] = await Promise.all([getFlow(), getLink()])
+    await flush(flow, link, false)
+  }
+
+  /** Send queued events in contiguous batches. Safe to retry: the server dedupes on seq. */
+  function flush(flow: FlowState | null, link: LinkState, force: boolean): Promise<void> {
+    if (flushing) return flushing
+    flushing = (async () => {
+      const flowId = flow?.id
+      if (!flowId || !link.token) return
+      while (queue.length) {
+        const batch = takeBatch()
+        const first = batch[0]
+        if (!first) break
+        try {
+          await api.appendEvents(link.serverUrl, link.token, flowId, {
+            fromSeq: first.seq,
+            events: batch.map(({ seq: _seq, ...ev }) => ev as CaptureEvent),
+          })
+          queue = queue.slice(batch.length)
+          await saveQueue(queue)
+          backoffMs = 0
+          lastError = null
+        } catch (err) {
+          lastError = err instanceof Error ? err.message : String(err)
+          if (
+            err instanceof ApiError &&
+            (err.status === 401 || err.status === 404 || err.status === 409)
+          ) {
+            // Not retryable: unlinked, flow gone, or flow already stopped.
+            queue = []
+            await saveQueue(queue)
+            return
+          }
+          backoffMs = Math.min(backoffMs ? backoffMs * 2 : 1000, 30_000)
+          if (!force) scheduleFlush(backoffMs)
+          return
+        }
+      }
+    })().finally(() => {
+      flushing = null
+    })
+    return flushing
+  }
+
+  function takeBatch(): QueuedEvent[] {
+    const batch: QueuedEvent[] = []
+    let shots = 0
+    for (const ev of queue) {
+      if (batch.length >= MAX_BATCH) break
+      if (ev.type === 'screenshot') {
+        if (shots >= MAX_SCREENSHOTS_PER_BATCH && batch.length) break
+        shots++
+      }
+      batch.push(ev)
+    }
+    return batch
+  }
+
+  /* --------------------------- screenshots -------------------------- */
+
+  async function screenshot(tabId: number) {
+    const now = Date.now()
+    if (now - lastScreenshotAt < SCREENSHOT_MIN_GAP_MS) return
+    lastScreenshotAt = now
+    try {
+      const tab = await browser.tabs.get(tabId)
+      if (!tab.active || tab.windowId === undefined) return
+      const dataUrl = await browser.tabs.captureVisibleTab(tab.windowId, {
+        format: 'jpeg',
+        quality: 60,
+      })
+      await enqueue(tabId, [{ type: 'screenshot', dataUrl, url: tab.url, ts: now }])
+    } catch {
+      // Tab not capturable (devtools, chrome://, minimized window). Skip quietly.
+    }
+  }
+
+  /* ------------------------- connect (one-click) -------------------- */
+
+  async function connectRequest(raw: unknown): Promise<Result<{ participantName: string }>> {
+    const parsed = ConnectConfig.safeParse(raw)
+    if (!parsed.success) return { ok: false, error: 'This page has an invalid ModFactory config.' }
+    if (!parsed.data.code) return { ok: false, error: 'This link has no participant code.' }
+    const link = await getLink()
+    const requestId = crypto.randomUUID()
+    const pending: PendingConnect = {
+      config: parsed.data,
+      alreadyLinked: link.token
+        ? { serverUrl: link.serverUrl, participantName: link.participant?.name ?? null }
+        : null,
+    }
+    return new Promise((resolve) => {
+      const entry: { pending: PendingConnect; windowId?: number; resolve: typeof resolve } = {
+        pending,
+        resolve,
+      }
+      pendingConnects.set(requestId, entry)
+      // Saving anything requires the user to confirm in a window the page can't touch.
+      void browser.windows
+        .create({
+          url: browser.runtime.getURL(`/confirm.html?id=${requestId}`),
+          type: 'popup',
+          width: 420,
+          height: 460,
+          focused: true,
+        })
+        .then((win) => {
+          entry.windowId = win?.id
+        })
+    })
+  }
+
+  async function connectDecision(requestId: string, accept: boolean): Promise<Result> {
+    const entry = pendingConnects.get(requestId)
+    if (!entry)
+      return { ok: false, error: 'This request expired. Reload the connect page and try again.' }
+    pendingConnects.delete(requestId)
+    const { config } = entry.pending
+    const result =
+      accept && config.code
+        ? await link(config.serverUrl, config.code)
+        : { ok: false as const, error: 'Cancelled.' }
+    entry.resolve(result)
+    return result.ok ? { ok: true } : result
+  }
+
+  browser.windows.onRemoved.addListener((windowId) => {
+    for (const [id, entry] of pendingConnects) {
+      if (entry.windowId === windowId) {
+        pendingConnects.delete(id)
+        entry.resolve({ ok: false, error: 'Cancelled.' })
+      }
+    }
+  })
+
+  /* ---------------------------- tab tracking ------------------------ */
+
+  // Follow popups and new tabs the captured app opens.
+  browser.tabs.onCreated.addListener((tab) => {
+    if (!tab.id || tab.openerTabId === undefined) return
+    void withFlow(async (flow) => {
+      if (!flow?.tabIds.includes(tab.openerTabId as number)) return
+      flow.tabIds.push(tab.id as number)
+      await setFlow(flow)
+    })
+  })
+
+  // Re-arm after full page loads; the content script also asks on its own.
+  browser.tabs.onUpdated.addListener((tabId, info) => {
+    if (info.status !== 'complete') return
+    void getFlow().then(async (flow) => {
+      if (!flow?.tabIds.includes(tabId)) return
+      await pushStatus(tabId, { type: 'captureStatus', capturing: true, startedAt: flow.startedAt })
+      void screenshot(tabId)
+    })
+  })
+
+  browser.tabs.onRemoved.addListener((tabId) => {
+    void withFlow(async (flow) => {
+      if (!flow?.tabIds.includes(tabId)) return
+      flow.tabIds = flow.tabIds.filter((id) => id !== tabId)
+      await setFlow(flow)
+    })
+  })
+
+  /* ----------------------------- messages --------------------------- */
+
+  async function handle(msg: BgRequest, sender: { tab?: { id?: number } }): Promise<unknown> {
+    const tabId = sender.tab?.id
+    switch (msg.type) {
+      case 'getState':
+        return publicState()
+      case 'link':
+        return link(msg.serverUrl, msg.code)
+      case 'unlink':
+        return unlink()
+      case 'startFlow':
+        return startFlow()
+      case 'stopFlow':
+        return stopFlow()
+      case 'captureStatus': {
+        const flow = await getFlow()
+        const capturing = !!flow && tabId !== undefined && flow.tabIds.includes(tabId)
+        return { capturing, startedAt: capturing ? flow.startedAt : null } satisfies CaptureStatus
+      }
+      case 'capture': {
+        if (tabId === undefined) return { ok: false }
+        await enqueue(tabId, msg.events)
+        if (msg.events.some((e) => e.type === 'click' || e.type === 'navigation'))
+          void screenshot(tabId)
+        return { ok: true }
+      }
+      case 'connectRequest':
+        return connectRequest(msg.config)
+      case 'getConnectRequest': {
+        const entry = pendingConnects.get(msg.requestId)
+        return entry
+          ? { ok: true, ...entry.pending }
+          : { ok: false, error: 'This request expired.' }
+      }
+      case 'connectDecision':
+        return connectDecision(msg.requestId, msg.accept)
+    }
+  }
+
+  browser.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+    handle(msg as BgRequest, sender).then(sendResponse, (err) =>
+      sendResponse({ ok: false, error: err instanceof Error ? err.message : String(err) }),
+    )
+    return true
+  })
+
+  // Service worker woke up mid-flow: restore badge and send anything left over.
+  void getFlow().then(async (flow) => {
+    await setBadge(!!flow)
+    await queueLoaded
+    if (flow && queue.length) scheduleFlush(0)
+  })
+  queueLoaded = queueLoaded.catch(() => {})
+})
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))

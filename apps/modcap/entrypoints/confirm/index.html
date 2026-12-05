@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Connect ModCap</title>
+  </head>
+  <body>
+    <main>
+      <header>
+        <img src="/icon/48.png" alt="" />
+        <h1>Connect ModCap?</h1>
+      </header>
+      <div id="body" hidden>
+        <p style="margin-top: 0">A page asked ModCap to link this browser to a ModFactory server.</p>
+        <div class="card">
+          <div class="muted small">Server</div>
+          <div id="server" style="font: 600 15px ui-monospace, Menlo, monospace; word-break: break-all"></div>
+          <div class="muted small" style="margin-top: 10px">You will capture as</div>
+          <div id="who" style="font-weight: 600"></div>
+          <div class="muted small" id="project"></div>
+        </div>
+        <p class="warn" id="insecure" hidden>This server is not on https or localhost. Only connect if you trust it: captures can include what you type and the data your apps load.</p>
+        <p class="warn" id="relink" hidden></p>
+        <p class="muted small">Only connect if your ModFactory admin sent you this link.</p>
+        <button id="accept" type="button">Connect</button>
+        <button id="cancel" type="button" class="secondary">Cancel</button>
+      </div>
+      <p class="error" id="error" hidden></p>
+    </main>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

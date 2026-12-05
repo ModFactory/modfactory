@@ -1,0 +1,157 @@
+import { sql } from 'drizzle-orm'
+import { index, integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
+
+const createdAt = () =>
+  text('created_at').notNull().default(sql`(strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`)
+
+export const users = sqliteTable('users', {
+  id: text('id').primaryKey(),
+  username: text('username').notNull().unique(),
+  displayName: text('display_name'),
+  passwordHash: text('password_hash').notNull(),
+  role: text('role', { enum: ['owner', 'admin', 'member'] })
+    .notNull()
+    .default('member'),
+  createdAt: createdAt(),
+})
+
+export const sessions = sqliteTable('sessions', {
+  tokenHash: text('token_hash').primaryKey(),
+  userId: text('user_id')
+    .notNull()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  expiresAt: text('expires_at').notNull(),
+  createdAt: createdAt(),
+})
+
+/** Personal access tokens a developer pastes into their AI client's MCP config. */
+export const mcpTokens = sqliteTable('mcp_tokens', {
+  id: text('id').primaryKey(),
+  userId: text('user_id')
+    .notNull()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  name: text('name').notNull(),
+  tokenHash: text('token_hash').notNull().unique(),
+  lastUsedAt: text('last_used_at'),
+  revokedAt: text('revoked_at'),
+  createdAt: createdAt(),
+})
+
+export const projects = sqliteTable('projects', {
+  id: text('id').primaryKey(),
+  name: text('name').notNull(),
+  targetUrl: text('target_url'),
+  description: text('description'),
+  createdBy: text('created_by').references(() => users.id),
+  createdAt: createdAt(),
+})
+
+export const participants = sqliteTable(
+  'participants',
+  {
+    id: text('id').primaryKey(),
+    projectId: text('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    role: text('role'),
+    code: text('code').notNull().unique(),
+    /** Hash of the bearer token ModCap received when it linked. */
+    extTokenHash: text('ext_token_hash').unique(),
+    linkedAt: text('linked_at'),
+    lastSeenAt: text('last_seen_at'),
+    modcapVersion: text('modcap_version'),
+    createdAt: createdAt(),
+  },
+  (t) => [index('participants_project_idx').on(t.projectId)],
+)
+
+export const flows = sqliteTable(
+  'flows',
+  {
+    id: text('id').primaryKey(),
+    projectId: text('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    participantId: text('participant_id')
+      .notNull()
+      .references(() => participants.id, { onDelete: 'cascade' }),
+    title: text('title'),
+    summary: text('summary'),
+    status: text('status', { enum: ['capturing', 'unprocessed', 'processing', 'processed'] })
+      .notNull()
+      .default('capturing'),
+    startUrl: text('start_url'),
+    eventCount: integer('event_count').notNull().default(0),
+    startedAt: text('started_at').notNull(),
+    endedAt: text('ended_at'),
+    /** Processing claim, so two developers' AIs do not process the same flow at once. */
+    claimedBy: text('claimed_by').references(() => users.id),
+    claimExpiresAt: text('claim_expires_at'),
+    processedAt: text('processed_at'),
+    processedByModel: text('processed_by_model'),
+    processedByUser: text('processed_by_user').references(() => users.id),
+    processedByClient: text('processed_by_client'),
+    createdAt: createdAt(),
+  },
+  (t) => [index('flows_project_idx').on(t.projectId, t.status)],
+)
+
+export const flowEvents = sqliteTable(
+  'flow_events',
+  {
+    flowId: text('flow_id')
+      .notNull()
+      .references(() => flows.id, { onDelete: 'cascade' }),
+    seq: integer('seq').notNull(),
+    t: integer('t').notNull(),
+    type: text('type').notNull(),
+    /** Full CaptureEvent JSON (validated by @modfactory/shared on the way in). */
+    payload: text('payload', { mode: 'json' }).notNull(),
+  },
+  (t) => [
+    uniqueIndex('flow_events_pk').on(t.flowId, t.seq),
+    index('flow_events_type_idx').on(t.flowId, t.type),
+  ],
+)
+
+export const blobs = sqliteTable('blobs', {
+  id: text('id').primaryKey(),
+  flowId: text('flow_id').references(() => flows.id, { onDelete: 'cascade' }),
+  mime: text('mime').notNull(),
+  bytes: integer('bytes').notNull(),
+  /** Path relative to <dataDir>/blobs. */
+  path: text('path').notNull(),
+  createdAt: createdAt(),
+})
+
+/** Everything a developer's AI writes back: steps, use cases, rules, pain points, specs... */
+export const findings = sqliteTable(
+  'findings',
+  {
+    id: text('id').primaryKey(),
+    projectId: text('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    flowId: text('flow_id').references(() => flows.id, { onDelete: 'cascade' }),
+    kind: text('kind').notNull(),
+    title: text('title').notNull(),
+    body: text('body'),
+    data: text('data', { mode: 'json' }).notNull(),
+    eventRefs: text('event_refs', { mode: 'json' }).$type<number[]>().notNull().default(sql`'[]'`),
+    createdByModel: text('created_by_model'),
+    createdByUser: text('created_by_user').references(() => users.id),
+    createdByClient: text('created_by_client'),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index('findings_flow_idx').on(t.flowId, t.kind),
+    index('findings_project_idx').on(t.projectId, t.kind),
+  ],
+)
+
+export type User = typeof users.$inferSelect
+export type Project = typeof projects.$inferSelect
+export type Participant = typeof participants.$inferSelect
+export type Flow = typeof flows.$inferSelect
+export type Finding = typeof findings.$inferSelect

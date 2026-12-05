@@ -1,0 +1,17 @@
+{
+  "name": "@modfactory/shared",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Schemas, types and protocol constants shared by every ModFactory app.",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p ."
+  },
+  "dependencies": {
+    "zod": "^4.6.7"
+  }
+}

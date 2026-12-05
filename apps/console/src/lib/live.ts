@@ -1,0 +1,34 @@
+import type { LiveEvent } from '@modfactory/shared'
+import { useQueryClient } from '@tanstack/react-query'
+import { useEffect } from 'react'
+
+const EVENT_TYPES: LiveEvent['type'][] = [
+  'participant.linked',
+  'flow.created',
+  'flow.updated',
+  'flow.events',
+  'finding.created',
+]
+
+/**
+ * Subscribe to the server's SSE stream and invalidate the queries each event touches.
+ * EventSource reconnects on its own if the server restarts.
+ */
+export function useLiveUpdates() {
+  const qc = useQueryClient()
+  useEffect(() => {
+    const es = new EventSource('/api/stream')
+    const onEvent = (e: MessageEvent<string>) => {
+      const event = JSON.parse(e.data) as LiveEvent
+      qc.invalidateQueries({ queryKey: ['projects'] })
+      qc.invalidateQueries({ queryKey: ['project', event.projectId] })
+      if ('flowId' in event) {
+        qc.invalidateQueries({ queryKey: ['flow', event.flowId] })
+        if (event.type === 'flow.events')
+          qc.invalidateQueries({ queryKey: ['flow-events', event.flowId] })
+      }
+    }
+    for (const t of EVENT_TYPES) es.addEventListener(t, onEvent)
+    return () => es.close()
+  }, [qc])
+}
