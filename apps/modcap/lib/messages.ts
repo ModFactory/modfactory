@@ -26,6 +26,8 @@ export type BgRequest =
   | { type: 'link'; serverUrl: string; code: string }
   | { type: 'unlink' }
   | { type: 'dismissLastFlow' }
+  /** popup opened: verify the link still works on the server */
+  | { type: 'checkLink' }
   | { type: 'startFlow' }
   | { type: 'stopFlow' }
   /** content script -> bg: is this tab being captured? */

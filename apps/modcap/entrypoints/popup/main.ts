@@ -100,5 +100,8 @@ $('unlink').addEventListener('click', async () => {
   await refresh()
 })
 
-void refresh()
+void sendToBackground<Result>({ type: 'checkLink' }).then(async (res) => {
+  await refresh()
+  if (!res.ok) showError('link-error', res.error)
+})
 setInterval(() => void refresh(), 1000)

@@ -493,18 +493,21 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
 /* ------------------------------- 2. Your AI ------------------------------- */
 
 /** One token per browser session, even if the step re-mounts (or StrictMode runs effects twice). */
-const WIZARD_TOKEN_KEY = 'modfactory.welcome.token'
-let tokenRequest: Promise<string> | null = null
-function wizardToken(): Promise<string> {
-  const saved = sessionStorage.getItem(WIZARD_TOKEN_KEY)
+/** Keyed by user: after a reset there's a new owner, and the old token is gone. */
+const wizardTokenKey = (userId: string) => `modfactory.welcome.token.${userId}`
+const tokenRequests = new Map<string, Promise<string>>()
+function wizardToken(userId: string): Promise<string> {
+  const saved = sessionStorage.getItem(wizardTokenKey(userId))
   if (saved) return Promise.resolve(saved)
-  tokenRequest ??= api
-    .post<{ token: string }>('/tokens', { name: 'Created in setup' })
-    .then((r) => {
-      sessionStorage.setItem(WIZARD_TOKEN_KEY, r.token)
+  let request = tokenRequests.get(userId)
+  if (!request) {
+    request = api.post<{ token: string }>('/tokens', { name: 'Created in setup' }).then((r) => {
+      sessionStorage.setItem(wizardTokenKey(userId), r.token)
       return r.token
     })
-  return tokenRequest
+    tokenRequests.set(userId, request)
+  }
+  return request
 }
 
 /** Re-render every few seconds so "connected just now" stays honest. */
@@ -552,10 +555,14 @@ function AiStep({
 
 /** Client picker, setup command with a token baked in, the first prompt, and live presence. */
 function AiConnectPanel({ ai }: { ai: Onboarding['ai'] }) {
-  const { info } = useSession()
+  const { info, user } = useSession()
   const [clientId, setClientId] = useState(AI_CLIENTS[0]?.id)
   const client = AI_CLIENTS.find((c) => c.id === clientId) ?? AI_CLIENTS[0]
-  const token = useQuery({ queryKey: ['wizard-token'], queryFn: wizardToken, staleTime: Infinity })
+  const token = useQuery({
+    queryKey: ['wizard-token', user.id],
+    queryFn: () => wizardToken(user.id),
+    staleTime: Infinity,
+  })
   const mcpUrl = info?.mcpUrl ?? `${location.origin}/mcp`
 
   return (

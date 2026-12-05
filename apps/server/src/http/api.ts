@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import { zValidator } from '@hono/zod-validator'
 import { FindingKind, FlowStatus, MCP_PATH } from '@modfactory/shared'
 import { count, desc, eq } from 'drizzle-orm'
-import { Hono } from 'hono'
+import { Hono, type MiddlewareHandler } from 'hono'
 import { streamSSE } from 'hono/streaming'
 import { z } from 'zod'
 import { config } from '../config.ts'
@@ -119,6 +119,7 @@ api.use('/tokens/*', requireUser)
 api.use('/tokens', requireUser)
 api.use('/stream', requireUser)
 api.use('/onboarding', requireUser)
+api.use('/admin/*', requireUser)
 
 api.get('/projects', (c) => c.json({ projects: domain.listProjects() }))
 
@@ -246,6 +247,51 @@ api.get('/blobs/:id', (c) => {
 
 /** State the setup wizard resumes from: the first project, its first participant, their latest flow. */
 api.get('/onboarding', (c) => c.json(domain.onboardingState(c.get('user').id)))
+
+/* ------------------------------ admin -------------------------------- */
+
+/** Owner only: server details and the danger zone. */
+const requireOwner: MiddlewareHandler<Env> = async (c, next) => {
+  if (c.get('user').role !== 'owner') return c.json({ error: 'Only the owner can do this' }, 403)
+  await next()
+}
+api.use('/admin/*', requireOwner)
+
+api.get('/admin/storage', (c) => c.json(domain.storageSummary()))
+
+const ResetRequest = z.object({
+  scope: z.enum(['project-data', 'everything']),
+  password: z.string().min(1),
+  /** Typed confirmation, so a stray click can't do this. */
+  confirm: z.string(),
+})
+
+const CONFIRM_PHRASE = {
+  'project-data': 'delete project data',
+  everything: 'reset modfactory',
+} as const
+
+api.post('/admin/reset', zValidator('json', ResetRequest), async (c) => {
+  const { scope, password, confirm } = c.req.valid('json')
+  if (confirm.trim().toLowerCase() !== CONFIRM_PHRASE[scope]) {
+    return c.json({ error: `Type "${CONFIRM_PHRASE[scope]}" to confirm` }, 400)
+  }
+  const owner = db
+    .select()
+    .from(schema.users)
+    .where(eq(schema.users.id, c.get('user').id))
+    .get()
+  if (!owner || !(await verifyPassword(password, owner.passwordHash))) {
+    return c.json({ error: 'Wrong password' }, 403)
+  }
+  if (scope === 'project-data') {
+    domain.deleteAllProjectData()
+    return c.json({ ok: true, scope })
+  }
+  domain.factoryReset()
+  endSession(c)
+  return c.json({ ok: true, scope })
+})
 
 /* ----------------------- MCP personal access tokens ------------------ */
 

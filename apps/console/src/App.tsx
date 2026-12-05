@@ -10,6 +10,7 @@ import { FlowPage } from './pages/Flow.tsx'
 import { NotFound } from './pages/NotFound.tsx'
 import { ProjectPage } from './pages/Project.tsx'
 import { ProjectsPage } from './pages/Projects.tsx'
+import { SettingsPage } from './pages/Settings.tsx'
 import { AdminStep, WelcomePage } from './pages/Welcome.tsx'
 
 const router = createBrowserRouter([
@@ -22,6 +23,7 @@ const router = createBrowserRouter([
       { path: 'projects/:projectId', element: <ProjectPage /> },
       { path: 'flows/:flowId', element: <FlowPage /> },
       { path: 'connect-ai', element: <ConnectAi /> },
+      { path: 'settings', element: <SettingsPage /> },
       { path: '*', element: <NotFound /> },
     ],
   },

@@ -183,4 +183,41 @@ describe('participant link → capture → MCP processing', () => {
       processedByModel: 'Test Model',
     })
   })
+
+  it('danger zone: guards, then deletes project data, then resets everything', async () => {
+    const reset = (body: Record<string, string>) =>
+      app.request('/api/admin/reset', json(body, { cookie }))
+
+    expect(
+      (await reset({ scope: 'everything', password: 'password123', confirm: 'yes' })).status,
+    ).toBe(400)
+    expect(
+      (await reset({ scope: 'everything', password: 'nope', confirm: 'reset modfactory' })).status,
+    ).toBe(403)
+
+    expect(
+      (
+        await reset({
+          scope: 'project-data',
+          password: 'password123',
+          confirm: 'delete project data',
+        })
+      ).status,
+    ).toBe(200)
+    const storage = await (await app.request('/api/admin/storage', { headers: { cookie } })).json()
+    expect(storage).toMatchObject({ projects: 0, flows: 0, findings: 0, users: 1 })
+    // Still signed in; the old ModCap link no longer works.
+    expect((await app.request('/api/auth/me', { headers: { cookie } })).status).toBe(200)
+    expect(
+      (await app.request('/api/ext/me', { headers: { authorization: `Bearer ${extToken}` } }))
+        .status,
+    ).toBe(401)
+
+    expect(
+      (await reset({ scope: 'everything', password: 'password123', confirm: 'Reset ModFactory' }))
+        .status,
+    ).toBe(200)
+    expect(await (await app.request('/api/setup')).json()).toMatchObject({ needsSetup: true })
+    expect((await app.request('/api/auth/me', { headers: { cookie } })).status).toBe(401)
+  })
 })

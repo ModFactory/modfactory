@@ -141,6 +141,32 @@ export default defineBackground(() => {
     }
   }
 
+  const STALE_LINK =
+    "This browser's link to ModFactory is no longer valid (the server may have been reset). Enter a participant code to link again."
+
+  /** Drop a link the server rejected, keeping the server address for relinking. */
+  async function forgetLink() {
+    const current = await getLink()
+    await setLink({ ...current, token: null, participant: null, project: null })
+    lastError = STALE_LINK
+  }
+
+  /** Popup opened: make sure the server still knows this link. */
+  async function checkLink(): Promise<Result> {
+    const link = await getLink()
+    if (!link.token || (await getFlow())) return { ok: true }
+    try {
+      await api.me(link.serverUrl, link.token)
+      return { ok: true }
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        await forgetLink()
+        return { ok: false, error: STALE_LINK }
+      }
+      return { ok: true } // offline or server down: keep the link
+    }
+  }
+
   async function unlink(): Promise<Result> {
     if (await getFlow()) await stopFlow()
     const current = await getLink()
@@ -180,6 +206,10 @@ export default defineBackground(() => {
       void screenshot(tab.id)
       return { ok: true }
     } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        await forgetLink()
+        return { ok: false, error: STALE_LINK }
+      }
       return { ok: false, error: err instanceof Error ? err.message : String(err) }
     }
   }
@@ -436,6 +466,8 @@ export default defineBackground(() => {
         return link(msg.serverUrl, msg.code)
       case 'unlink':
         return unlink()
+      case 'checkLink':
+        return checkLink()
       case 'dismissLastFlow':
         await setLastFlow(null)
         return { ok: true }

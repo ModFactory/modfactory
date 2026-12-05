@@ -469,3 +469,45 @@ export function getBlob(id: string) {
   if (!blob) throw new DomainError('Blob not found', 404)
   return { ...blob, absPath: path.join(config.dataDir, 'blobs', blob.path) }
 }
+
+/* ------------------------------- danger zone ------------------------ */
+
+function clearBlobs() {
+  const dir = path.join(config.dataDir, 'blobs')
+  fs.rmSync(dir, { recursive: true, force: true })
+  fs.mkdirSync(dir, { recursive: true })
+}
+
+/** What's stored, for the Settings page and its confirmations. */
+export function storageSummary() {
+  const n = (
+    table: typeof projects | typeof participants | typeof flows | typeof findings | typeof users,
+  ) => db.select({ n: count() }).from(table).get()?.n ?? 0
+  return {
+    dataDir: config.dataDir,
+    projects: n(projects),
+    participants: n(participants),
+    flows: n(flows),
+    findings: n(findings),
+    users: n(users),
+  }
+}
+
+/** Delete every project and everything under it (participants, flows, findings, screenshots). Accounts and AI tokens stay. */
+export function deleteAllProjectData() {
+  db.transaction((tx) => {
+    // Cascades to participants, flows, flow events, blobs rows and findings.
+    tx.delete(projects).run()
+  })
+  clearBlobs()
+}
+
+/** Factory reset: delete everything, accounts included. The server goes back to first-run setup. */
+export function factoryReset() {
+  db.transaction((tx) => {
+    tx.delete(projects).run()
+    // Cascades to sessions and MCP tokens.
+    tx.delete(users).run()
+  })
+  clearBlobs()
+}
