@@ -2,7 +2,7 @@
  * Offscreen recorder: the only ModCap context that can hold the microphone during a flow.
  * The background starts and stops it; it cuts narration into clips and sends each one back.
  */
-import type { OffscreenRequest } from '@/lib/messages'
+import type { MicHealth, OffscreenRequest } from '@/lib/messages'
 import {
   audioConstraints,
   type Clip,
@@ -42,8 +42,27 @@ async function start(deviceId: string, flowStartedAt: number) {
     else void browser.runtime.sendMessage({ type: 'audioClip', clip }).catch(() => {})
   })
   const seg = segmenter
-  stop = await pcmFrames(stream, (frame) => seg.push(frame))
-  return { label: stream.getAudioTracks()[0]?.label ?? null, usedDefault }
+  let frames = 0
+  const stopFrames = await pcmFrames(stream, (frame) => {
+    frames++
+    seg.push(frame)
+  })
+  const track = stream.getAudioTracks()[0]
+  // Tell the background how it's going, so the participant sees "hearing you" or a warning.
+  const health = setInterval(() => {
+    const stats = seg.stats()
+    const report: MicHealth = {
+      ...stats,
+      frames,
+      track: track?.readyState === 'live' ? (track.muted ? 'muted' : 'live') : 'ended',
+    }
+    void browser.runtime.sendMessage({ type: 'micHealth', health: report }).catch(() => {})
+  }, 2000)
+  stop = async () => {
+    clearInterval(health)
+    await stopFrames()
+  }
+  return { label: track?.label ?? null, usedDefault }
 }
 
 async function end(): Promise<Clip[]> {

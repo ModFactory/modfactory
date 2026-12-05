@@ -28,6 +28,11 @@ const CSS = `
 .stop[disabled] { opacity: .7; cursor: default; }
 .bar.small .tip { display: none; }
 .done { color: #22c55e; font-weight: 650; }
+.voice { font-size: 12px; color: #9a9aab; }
+.voice.ok { color: #22c55e; }
+.voice.warn { color: #f59e0b; }
+.fix { all: unset; cursor: pointer; color: #a48bff; font-weight: 650; margin-left: 4px; }
+[hidden] { display: none !important; }
 `
 
 const TIPS = [
@@ -37,7 +42,15 @@ const TIPS = [
   'Got an idea that would make this easier? Say it.',
 ]
 
-export function createRecordingBar(onStop: () => Promise<boolean>) {
+export type VoiceStatus = { tone: 'ok' | 'warn' | 'muted'; text: string; fix?: boolean } | null
+
+export function createRecordingBar(
+  onStop: () => Promise<boolean>,
+  /** Polled every 2 s while the bar is up. */
+  voiceStatus: () => Promise<VoiceStatus>,
+  /** Opens ModCap's microphone setup. */
+  onFix: () => void,
+) {
   let host: HTMLElement | null = null
   let timer: ReturnType<typeof setInterval> | undefined
 
@@ -55,6 +68,7 @@ export function createRecordingBar(onStop: () => Promise<boolean>) {
         <div class="top"><span class="dot"></span><span class="title">Recording</span>
           <span class="time">00:00</span><button class="min" title="Make smaller">–</button></div>
         <div class="tip"></div>
+        <div class="voice" hidden><span class="voice-text"></span> <button class="fix" hidden>Fix</button></div>
         <button class="stop">Stop recording</button>
       </div>`
     const q = <T extends Element>(sel: string) => root.querySelector(sel) as T
@@ -62,7 +76,22 @@ export function createRecordingBar(onStop: () => Promise<boolean>) {
     const tip = q<HTMLElement>('.tip')
     const time = q<HTMLElement>('.time')
     const stop = q<HTMLButtonElement>('.stop')
+    const voice = q<HTMLElement>('.voice')
+    const voiceText = q<HTMLElement>('.voice-text')
+    const fix = q<HTMLButtonElement>('.fix')
+    fix.addEventListener('click', onFix)
+    let n = 0
     const tick = () => {
+      if (n++ % 2 === 0)
+        void voiceStatus()
+          .then((v) => {
+            voice.hidden = !v
+            if (!v) return
+            voiceText.textContent = v.text
+            fix.hidden = !v.fix
+            voice.className = `voice ${v.tone === 'muted' ? '' : v.tone}`
+          })
+          .catch(() => {})
       time.textContent = fmt(Date.now() - startedAt)
       tip.textContent = TIPS[Math.floor((Date.now() - startedAt) / 12_000) % TIPS.length] ?? ''
     }

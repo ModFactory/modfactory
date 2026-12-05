@@ -75,8 +75,18 @@ function renderMic(state: PublicState) {
   let text: string
   let warn: string | null = null
   if (flow && mic.live) {
-    dot.className = 'dot live'
-    text = `Listening · ${name}${mic.clips ? ' · hearing you ✓' : ''}`
+    dot.className = mic.hearing === 'no-audio' ? 'dot bad' : 'dot live'
+    text =
+      mic.hearing === 'yes' || mic.clips
+        ? `Hearing you ✓ · ${name}`
+        : mic.hearing === 'no-audio'
+          ? `No sound from ${name}`
+          : `Listening · ${name}`
+    if (mic.hearing === 'no-audio')
+      warn =
+        "ModCap isn't getting any sound from your microphone. Check it isn't muted, or click Change to pick another one."
+    else if (mic.hearing === 'quiet' && !mic.clips && Date.now() - flow.startedAt > 15_000)
+      warn = "ModCap can't hear you yet. Talk a little louder or closer to the microphone."
   } else if (mic.status === 'ready') {
     dot.className = 'dot on'
     text = `Voice: ${name}`

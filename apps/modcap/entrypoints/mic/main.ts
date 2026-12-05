@@ -11,6 +11,7 @@ import {
   pcmFrames,
   queryMicPermission,
   rms,
+  Segmenter,
   updateMic,
 } from '@/lib/mic'
 import { getLink } from '@/lib/storage'
@@ -151,6 +152,15 @@ async function test() {
       )
       return
     }
+    // Run the same speech detection a recording uses: the test only passes if a recording
+    // would pick this voice up too.
+    let detected = false
+    const seg = new Segmenter(() => {
+      detected = true
+    })
+    for (const f of frames) seg.push(f)
+    seg.flush()
+    const level = seg.stats().peak
     const res = await api.transcribeTest(link.serverUrl, link.token, encodeWav(pcm))
     if (res.transcription === 'off') {
       message(
@@ -159,6 +169,11 @@ async function test() {
       )
     } else if (!res.text) {
       message('test-error', "Didn't catch any words. Try again, a little closer to the microphone.")
+    } else if (!detected) {
+      message(
+        'test-error',
+        `ModCap understood “${res.text}”, but your voice is too quiet for it to notice you talking during a recording (level ${level.toFixed(3)}). Move closer to the microphone, or pick another one above.`,
+      )
     } else {
       const heard = $('heard')
       heard.hidden = false

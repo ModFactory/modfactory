@@ -101,6 +101,8 @@ export async function pcmFrames(
   onFrame: (frame: Float32Array) => void,
 ): Promise<() => Promise<void>> {
   const ctx = new AudioContext({ sampleRate: SAMPLE_RATE })
+  // Pages without a click may start the context suspended.
+  if (ctx.state !== 'running') await Promise.race([ctx.resume(), sleep(1000)])
   await ctx.audioWorklet.addModule(browser.runtime.getURL('/pcm-worklet.js'))
   const source = ctx.createMediaStreamSource(stream)
   const node = new AudioWorkletNode(ctx, 'pcm-tap')
@@ -117,6 +119,8 @@ export async function pcmFrames(
     for (const track of stream.getTracks()) track.stop()
   }
 }
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 export const rms = (frame: Float32Array) => {
   let sum = 0
@@ -161,6 +165,9 @@ const SOFT_MAX = Math.round(20_000 / 30) // ...after 20 s, any short pause does
 const SHORT_PAUSE = 8
 const HARD_MAX = Math.round(28_000 / 30)
 const MIN_SPEECH = 10 // at least 300 ms of speech, or the clip is dropped
+const MIN_LEVEL = 0.003 // never treat anything quieter than this as speech
+/** Loud enough that the participant is clearly being heard. */
+export const HEARD_LEVEL = 0.006
 
 /**
  * Cuts continuous audio into clips at pauses, so sentences aren't split and silence
@@ -169,7 +176,11 @@ const MIN_SPEECH = 10 // at least 300 ms of speech, or the clip is dropped
 export class Segmenter {
   private pending = new Float32Array(0)
   private samples = 0
-  private floor = 0.004
+  /** Background noise level, tracked from the quietest moments. */
+  private floor = 0.002
+  /** Loudest 30 ms window since the last stats() call. */
+  private peak = 0
+  private clipsCut = 0
   private preRoll: Float32Array[] = []
   private clip: Float32Array[] | null = null
   private clipStart = 0
@@ -190,8 +201,13 @@ export class Segmenter {
 
   private window(w: Float32Array) {
     const level = rms(w)
-    const loud = level > Math.max(0.01, this.floor * 3)
-    if (!loud) this.floor = this.floor * 0.98 + level * 0.02
+    this.peak = Math.max(this.peak, level)
+    // Speech is loud relative to the room, not to a fixed level: laptop mics with Chrome's
+    // noise suppression can deliver normal speech at very low levels.
+    const loud = level > Math.max(MIN_LEVEL, this.floor * 3)
+    // Minimum tracking: drop quickly to quiet moments, creep up slowly so steady noise
+    // (a fan) becomes the new floor instead of an endless clip.
+    this.floor = level < this.floor ? this.floor * 0.9 + level * 0.1 : this.floor * 1.002
 
     if (!this.clip) {
       this.preRoll.push(w)
@@ -220,11 +236,19 @@ export class Segmenter {
     this.samples += WINDOW
   }
 
+  /** Levels since the last call, for health reporting. */
+  stats() {
+    const out = { peak: this.peak, floor: this.floor, clips: this.clipsCut, speaking: !!this.clip }
+    this.peak = 0
+    return out
+  }
+
   /** Emit whatever is in progress (on stop). */
   flush() {
     const clip = this.clip
     this.clip = null
     if (!clip || this.speech < MIN_SPEECH) return
+    this.clipsCut++
     // Keep ~300 ms of the trailing quiet.
     const keep = clip.length - Math.max(0, this.silence - PRE_ROLL)
     const pcm = new Float32Array(keep * WINDOW)

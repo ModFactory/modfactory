@@ -3,6 +3,7 @@ import { ApiError, api, normalizeServerUrl } from '@/lib/api'
 import type {
   BgRequest,
   CaptureStatus,
+  MicHealth,
   OffscreenRequest,
   PendingConnect,
   PublicState,
@@ -10,7 +11,7 @@ import type {
   TabEvent,
   TabPush,
 } from '@/lib/messages'
-import { type Clip, getMic, micStatus, openMicSetup, updateMic } from '@/lib/mic'
+import { type Clip, getMic, HEARD_LEVEL, micStatus, openMicSetup, updateMic } from '@/lib/mic'
 import {
   type FlowState,
   getFlow,
@@ -100,6 +101,7 @@ export default defineBackground(() => {
         clips: narration.clips,
         pending: narration.uploads.size,
         error: narration.error,
+        hearing: hearing(),
       },
     }
   }
@@ -196,6 +198,37 @@ export default defineBackground(() => {
     clips: 0,
     error: null as string | null,
     uploads: new Set<Promise<void>>(),
+    /** Latest recorder health reports (last ~6 s). */
+    recent: [] as MicHealth[],
+    loudest: 0,
+    floor: 0,
+    warnedNoAudio: false,
+    starting: false,
+  }
+
+  /** A note on the flow's timeline about the voice recording, for the reader and for support. */
+  const voiceNote = (label: string) =>
+    enqueue(null, [{ type: 'marker', label: `Voice: ${label}`, ts: Date.now() }])
+
+  function hearing(): PublicState['mic']['hearing'] {
+    const last = narration.recent.at(-1)
+    if (!narration.live || !last) return null
+    if (last.frames === 0 || last.track !== 'live') return 'no-audio'
+    return narration.recent.some((h) => h.peak >= HEARD_LEVEL) ? 'yes' : 'quiet'
+  }
+
+  async function onHealth(health: MicHealth) {
+    narration.recent = [...narration.recent.slice(-2), health]
+    narration.loudest = Math.max(narration.loudest, health.peak)
+    narration.floor = health.floor
+    if (!narration.warnedNoAudio && narration.recent.length >= 3 && hearing() === 'no-audio') {
+      narration.warnedNoAudio = true
+      await voiceNote(
+        health.track === 'muted'
+          ? 'the microphone is muted, so nothing is being recorded'
+          : 'no audio is coming from the microphone',
+      )
+    }
   }
 
   async function ensureRecorder() {
@@ -211,18 +244,37 @@ export default defineBackground(() => {
   const toRecorder = <T>(msg: OffscreenRequest) => browser.runtime.sendMessage(msg) as Promise<T>
 
   /** Start recording narration for a flow. Never fails the flow: clicks are still captured. */
-  async function startNarration(startedAt: number) {
-    narration.clips = 0
+  async function startNarration(startedAt: number, fresh = true) {
+    if (narration.starting) return
+    narration.starting = true
+    try {
+      await startNarrationNow(startedAt, fresh)
+    } finally {
+      narration.starting = false
+    }
+  }
+
+  async function startNarrationNow(startedAt: number, fresh: boolean) {
+    if (fresh) {
+      narration.clips = 0
+      narration.loudest = 0
+    }
     narration.error = null
     narration.live = false
+    narration.recent = []
+    narration.warnedNoAudio = false
     const mic = await getMic()
     const status = micStatus(mic)
-    if (status === 'off') return
+    if (status === 'off') {
+      await voiceNote('off (turned off in ModCap)')
+      return
+    }
     if (status !== 'ready') {
       narration.error =
         status === 'blocked'
           ? 'Microphone is blocked, so your voice is not being recorded. Open microphone setup to fix it.'
           : 'Microphone not set up, so your voice is not being recorded. Open microphone setup first.'
+      await voiceNote(`not recorded (microphone ${status})`)
       return
     }
     try {
@@ -234,6 +286,9 @@ export default defineBackground(() => {
       if (res.ok) {
         narration.live = true
         if (res.usedDefault) await updateMic({ deviceId: 'default', label: res.label })
+        await voiceNote(
+          `recording from ${res.label ?? 'the default microphone'}${res.usedDefault ? ' (chosen microphone not found)' : ''}`,
+        )
         return
       }
       if (res.permission !== 'unknown') await updateMic({ permission: res.permission })
@@ -241,10 +296,22 @@ export default defineBackground(() => {
         res.name === 'NotAllowedError'
           ? 'ModCap is not allowed to use the microphone. Open microphone setup to fix it.'
           : `Could not start the microphone: ${res.error}`
+      await voiceNote(`not recorded (${res.name}: ${res.error})`)
     } catch (err) {
       narration.error = `Could not start the microphone: ${err instanceof Error ? err.message : err}`
+      await voiceNote(`not recorded (${narration.error})`)
     }
   }
+
+  // Mic fixed in the setup window while recording (or the device changed): start voice now.
+  browser.storage.onChanged.addListener((changes, area) => {
+    if (area !== 'local' || !changes.mic) return
+    void getFlow().then(async (flow) => {
+      if (!flow || narration.live || narration.starting) return
+      const mic = await getMic()
+      if (micStatus(mic) === 'ready') await startNarration(flow.startedAt, false)
+    })
+  })
 
   /** Stop recording and wait (up to a minute) for the last clips to be transcribed. */
   async function stopNarration() {
@@ -263,6 +330,13 @@ export default defineBackground(() => {
     }
     const pending = [...narration.uploads]
     if (pending.length) await Promise.race([Promise.allSettled(pending), sleep(60_000)])
+    if (narration.recent.length || narration.clips) {
+      // Levels help tell "nobody talked" from "the mic was too quiet".
+      await voiceNote(
+        `${narration.clips} clip${narration.clips === 1 ? '' : 's'} transcribed (loudest ${narration.loudest.toFixed(3)}, background ${narration.floor.toFixed(3)})`,
+      )
+    }
+    narration.recent = []
   }
 
   /** Send a clip to the server for transcription, then put it on the flow's timeline. */
@@ -628,6 +702,9 @@ export default defineBackground(() => {
         return connectDecision(msg.requestId, msg.accept)
       case 'audioClip':
         uploadClip(msg.clip)
+        return { ok: true }
+      case 'micHealth':
+        await onHealth(msg.health)
         return { ok: true }
       case 'micPermission':
         if (msg.state !== 'unknown') await updateMic({ permission: msg.state })

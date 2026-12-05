@@ -31,6 +31,8 @@ export interface PublicState {
     pending: number
     /** Why narration isn't being recorded, if it should be. */
     error: string | null
+    /** Recording, from the latest health report: is the participant's voice coming through? */
+    hearing: 'yes' | 'quiet' | 'no-audio' | null
   }
 }
 
@@ -54,6 +56,8 @@ export type BgRequest =
   | { type: 'connectDecision'; requestId: string; accept: boolean }
   /** offscreen recorder -> bg: one clip of narration */
   | { type: 'audioClip'; clip: Clip }
+  /** offscreen recorder -> bg: every 2 s while recording */
+  | { type: 'micHealth'; health: MicHealth }
   /** extension page -> bg: what Chrome says about mic permission now */
   | { type: 'micPermission'; state: PermissionState | 'unknown' }
   | { type: 'openMicSetup' }
@@ -80,4 +84,18 @@ export interface PendingConnect {
 
 export async function sendToBackground<T>(msg: BgRequest): Promise<T> {
   return (await browser.runtime.sendMessage(msg)) as T
+}
+
+/** What the recorder sees, every 2 s. Levels are RMS, 0..1. */
+export interface MicHealth {
+  /** Loudest 30 ms in the last 2 s. */
+  peak: number
+  /** Background noise level. */
+  floor: number
+  /** Clips cut so far. */
+  clips: number
+  speaking: boolean
+  /** Audio frames received from Chrome so far. Stuck at 0: Chrome isn't delivering audio. */
+  frames: number
+  track: 'live' | 'muted' | 'ended'
 }

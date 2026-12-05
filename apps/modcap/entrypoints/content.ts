@@ -61,10 +61,28 @@ export default defineContentScript({
       })
     }
 
-    const bar = createRecordingBar(async () => {
-      const res = await sendToBackground<Result>({ type: 'stopFlow' }).catch(() => null)
-      return !!res?.ok
-    })
+    const bar = createRecordingBar(
+      async () => {
+        const res = await sendToBackground<Result>({ type: 'stopFlow' }).catch(() => null)
+        return !!res?.ok
+      },
+      async () => {
+        const { mic, flow } = await sendToBackground<PublicState>({ type: 'getState' })
+        const early = !flow || Date.now() - flow.startedAt < 15_000
+        if (mic.status === 'off') return null
+        if (!mic.live)
+          return mic.error
+            ? { tone: 'warn', text: "⚠ Your voice isn't being recorded.", fix: true }
+            : null
+        if (mic.hearing === 'no-audio')
+          return { tone: 'warn', text: '⚠ No sound from your microphone.', fix: true }
+        if (mic.hearing === 'yes' || mic.clips) return { tone: 'ok', text: '🎙 Hearing you' }
+        if (mic.hearing === 'quiet' && !early)
+          return { tone: 'warn', text: "🎙 Can't hear you yet. Speak up a little" }
+        return { tone: 'muted', text: '🎙 Listening…' }
+      },
+      () => void sendToBackground({ type: 'openMicSetup' }).catch(() => {}),
+    )
     const showBar = (startedAt: number) => {
       if (document.body) bar.show(startedAt)
       else document.addEventListener('DOMContentLoaded', () => bar.show(startedAt), { once: true })

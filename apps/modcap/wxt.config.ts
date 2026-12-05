@@ -4,7 +4,7 @@ export default defineConfig({
   manifest: {
     name: 'ModCap',
     description: 'Capture how your legacy app is really used, for ModFactory.',
-    version: '0.2.0',
+    version: '0.2.1',
     permissions: ['storage', 'activeTab', 'tabs', 'scripting', 'offscreen'],
     host_permissions: ['<all_urls>'],
     action: { default_title: 'ModCap' },
