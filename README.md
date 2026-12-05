@@ -10,43 +10,135 @@
 
 ---
 
-A business user walks through their work and talks out loud. **ModCap**, the browser extension, records every screen, click, API call and payload, lined up with what they said. ModFactory stores it and exposes it over **MCP**, so the AI you already use (Claude, Codex, Copilot) does the analysis with your model and your tokens, and writes structured results back for the whole team.
+A business user does their real work in a legacy web app and talks out loud while they do it. **ModCap**, a Chrome extension, records every screen, click, API call and payload, lined up with what they said. ModFactory stores it and serves it over **MCP**, so the AI you already use (Claude Code, Codex, Copilot) does the analysis with your model and your tokens, and writes structured results back for the whole team.
 
-No API keys, ever. ModFactory has no AI of its own: your AI connects in.
+No API keys, ever. ModFactory has no AI of its own: your AI connects in. Voice is transcribed locally on your ModFactory server.
 
-## Quick start
+## Get started
+
+### 1. You need
+
+- **Node.js 24** (22 or newer works). With [nvm](https://github.com/nvm-sh/nvm): `nvm install 24`
+- **Google Chrome**, or another Chromium browser (Edge, Brave, Arc)
+- **An AI coding assistant**: Claude Code, Claude Desktop, Codex or VS Code with Copilot
+- About **1 GB** of disk for dependencies and the local speech model
+- macOS or Linux. Windows should work but isn't tested yet.
+
+### 2. Get the code and start it
 
 ```bash
-git clone https://github.com/modfactory/modfactory.git
+git clone git@github.com:mattnicolls/modfactory.git
 cd modfactory
+nvm use            # picks up Node 24 from .nvmrc
 npm install
 npm start
 ```
 
-This opens <http://localhost:6633>, where a setup wizard walks you through it: create your admin account, **connect your AI first** (one command, then ask it to _say hello to ModFactory_ and watch it go green), name your first project, add yourself as a participant, install **ModCap** (the server hands you the extension and checks it's installed), connect it with one click, record your first flow, then go back to your AI and have it process the flow while the page updates live.
+`npm start` builds everything and starts the server. When you see this, it's ready:
 
-Requires Node 22+ (`.nvmrc` pins 24).
+```
+  ◆ ModFactory v0.1.0
+
+  Console   http://localhost:6633
+  MCP       http://localhost:6633/mcp
+  Data      ~/.modfactory/modfactory.db
+
+  Voice     transcribing locally with onnx-community/whisper-base.en
+```
+
+Your browser opens <http://localhost:6633>. If it doesn't, open it yourself. The first start downloads the speech model (about 80 MB), once.
+
+> During `npm install`, npm may list install scripts it skipped for `onnxruntime-node` and `protobufjs`. That's on purpose: they only fetch optional GPU files.
+
+### 3. Follow the setup wizard
+
+The wizard takes about five minutes and walks you through everything, one step at a time:
+
+| Step               | What happens                                                                                                                                                        |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **1. Admin**       | Create your admin account. Only possible from the machine running the server.                                                                                       |
+| **2. Your AI**     | Pick your AI and paste one command. For Claude Code it adds ModFactory, starts Claude and says hello: your developer card turns green live.                         |
+| **3. Project**     | Name the app you're modernizing and give its URL.                                                                                                                   |
+| **4. Participant** | Add yourself as the first person to record. Later, add the business users who do this work every day.                                                               |
+| **5. Install**     | Download **ModCap**. In Chrome go to `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and choose the unzipped folder. The wizard notices. |
+| **6. Verify**      | Checks the ModCap version. Pin it: puzzle piece in the toolbar, then the pin next to ModCap.                                                                        |
+| **7. Connect**     | One click links ModCap to this server. ModCap asks you to confirm in its own window.                                                                                |
+| **8. Microphone**  | Allow the mic (choose **Allow while visiting the site**, not "Allow this time"), pick your microphone and test it.                                                  |
+| **9. Record**      | Record your first flow (see below).                                                                                                                                 |
+| **10. Process**    | Go back to your AI and ask it to _"Process my latest ModFactory flow"_. Watch the findings arrive live.                                                             |
+
+### 4. Record a flow
+
+1. Open the app you want to show, and go to where your task starts.
+2. Click the **ModCap** icon in Chrome's toolbar, then **Start recording**.
+3. Do the task the way you normally would, and **talk out loud** the whole time:
+   - what you're doing at each step, and why
+   - what you like about the system
+   - what is slow, confusing or hard to use
+   - ideas that would make it better
+4. Click **Stop recording** on the red bar at the bottom of the page, or in the ModCap popup.
+
+The red bar shows **🎙 Hearing you** while your voice is coming through. If it says your voice isn't being recorded, click **Fix**.
+
+### 5. Put your AI to work
+
+In your AI, try:
+
+- _"Process my latest ModFactory flow"_: steps, use cases, business rules, pain points and improvement ideas, each linked to the moments in the recording
+- _"What were the biggest pain points?"_
+- _"Which API calls were slow?"_
+- _"Write a spec for a modern version of this screen"_
+
+Results show up on the flow's page in the console, credited to you and your model.
+
+## Everyday use
+
+| To…                          | Do this                                                                                                                                                                                                 |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Start ModFactory             | `npm start` in the repo folder                                                                                                                                                                          |
+| Stop it                      | `Ctrl+C` in that terminal                                                                                                                                                                               |
+| Update to the latest version | `git pull`, `npm install`, `npm start`. Then update ModCap (below).                                                                                                                                     |
+| Update ModCap                | Download `http://localhost:6633/downloads/modcap.zip`, unzip it **over the folder you loaded before**, then click reload on ModCap in `chrome://extensions`. Removing and re-adding it would unlink it. |
+| Reconnect your AI            | Console → **Connect your AI**, or **Setup guide** in the sidebar                                                                                                                                        |
+| Start over                   | Console → **Settings → Danger zone → Reset ModFactory**. Then remove ModCap from Chrome.                                                                                                                |
+
+Your data lives in `~/.modfactory`: the database, screenshots, voice clips and the speech model.
+
+## Troubleshooting
+
+**"MCP server modfactory already exists"**: run `claude mcp remove modfactory`, then paste the setup command again. The command the wizard gives you now does this for you.
+
+**ModCap isn't detected by the wizard**: make sure it's turned on in `chrome://extensions`, then reload the wizard page.
+
+**My voice wasn't recorded**: open the ModCap popup and click **Change** next to the microphone. Allow the mic and choose the option that keeps it allowed. On a Mac, also check **System Settings → Privacy & Security → Microphone → Google Chrome**. Each recording's timeline has a _Voice:_ note that says what happened.
+
+**Port 6633 is taken**: `MODFACTORY_PORT=6640 npm start`. Avoid 6665 to 6669 and 6697: Chrome refuses to connect to them.
+
+**Transcription is slow or inaccurate**: try `MODFACTORY_WHISPER_MODEL=onnx-community/whisper-small.en` for accuracy, or `onnx-community/whisper-base` for languages other than English.
+
+## Configuration
+
+Everything is optional. Set these as environment variables when you run `npm start` (see [.env.example](.env.example)).
+
+| Variable                   | Default                          | What it does                                               |
+| -------------------------- | -------------------------------- | ---------------------------------------------------------- |
+| `MODFACTORY_PORT`          | `6633`                           | Port to listen on                                          |
+| `MODFACTORY_HOST`          | `127.0.0.1`                      | Use `0.0.0.0` to let other machines reach a shared server  |
+| `MODFACTORY_PUBLIC_URL`    | `http://localhost:<port>`        | The address participants' browsers and AI clients use      |
+| `MODFACTORY_DATA_DIR`      | `~/.modfactory`                  | Where data is stored                                       |
+| `MODFACTORY_OPEN`          | `1`                              | `0` stops `npm start` from opening the browser             |
+| `MODFACTORY_TRANSCRIBE`    | `1`                              | `0` turns off speech-to-text. Voice clips are still saved. |
+| `MODFACTORY_WHISPER_MODEL` | `onnx-community/whisper-base.en` | The local speech model                                     |
 
 ## What's in the box
 
-|                                        |                                                                                                                   |
-| -------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| [`apps/server`](apps/server)           | The ModFactory server: REST API, MCP server at `/mcp`, `/connect` pairing page, live updates. SQLite, zero setup. |
-| [`apps/console`](apps/console)         | The admin console: projects, participants, flows, findings, _Connect your AI_.                                    |
-| [`apps/modcap`](apps/modcap)           | **ModCap**, the Chrome extension that does the capturing.                                                         |
-| [`packages/shared`](packages/shared)   | Schemas and protocol shared by everything above.                                                                  |
-| [`packages/modspec`](packages/modspec) | **ModSpec**, reserved for future spec tooling.                                                                    |
-
-## Connect your AI
-
-In the console, open **Connect your AI**, create a token, and paste the snippet for your client. For Claude Code:
-
-```bash
-claude mcp add --transport http modfactory http://localhost:6633/mcp \
-  --header "Authorization: Bearer mfmcp_..."
-```
-
-Then just ask: _"show flows"_, then _"process the latest one"_.
+|                                        |                                                                                                               |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| [`apps/server`](apps/server)           | The ModFactory server: REST API, MCP server at `/mcp`, local transcription, live updates. SQLite, zero setup. |
+| [`apps/console`](apps/console)         | The admin console and setup wizard: projects, participants, flows, findings, settings.                        |
+| [`apps/modcap`](apps/modcap)           | **ModCap**, the Chrome extension that records.                                                                |
+| [`packages/shared`](packages/shared)   | Schemas and protocol shared by everything above.                                                              |
+| [`packages/modspec`](packages/modspec) | **ModSpec**, reserved for future spec tooling.                                                                |
 
 ## Development
 
@@ -59,10 +151,8 @@ npm run lint         # biome
 npm run typecheck
 ```
 
-Data lives in `~/.modfactory` (set `MODFACTORY_DATA_DIR` to change it). Settings are in [.env.example](.env.example).
-
-Database changes: edit `apps/server/src/db/schema.ts`, then `npm run db:generate -w @modfactory/server`. Migrations run on startup.
+Database changes: edit `apps/server/src/db/schema.ts`, then `npm run db:generate -w @modfactory/server`. Migrations run on startup. See [CLAUDE.md](CLAUDE.md) for conventions and [docs/architecture.md](docs/architecture.md) for how it fits together.
 
 ## Naming
 
-**ModFactory** is the product, **ModCap** is the extension, **ModSpec** is the spec tooling. Everything machine-facing is lowercase with no hyphen: `modfactory` (GitHub org, repo, CLI, data dir), the `@modfactory/*` npm scope, `MODFACTORY_*` env vars, and `modfactory.dev`.
+**ModFactory** is the product, **ModCap** is the extension, **ModSpec** is the spec tooling. Everything machine-facing is lowercase with no hyphen: `modfactory` (repo, CLI, data dir), the `@modfactory/*` npm scope, `MODFACTORY_*` env vars, and `modfactory.dev`.
