@@ -15,6 +15,7 @@ import {
   type TabEvent,
   type TabPush,
 } from '@/lib/messages'
+import { createRecordingBar } from '@/lib/recordingBar'
 import { clickTarget, cssSelector, fieldLabel, isSensitive, visibleText } from '@/lib/selector'
 
 export default defineContentScript({
@@ -60,9 +61,21 @@ export default defineContentScript({
       })
     }
 
+    const bar = createRecordingBar(async () => {
+      const res = await sendToBackground<Result>({ type: 'stopFlow' }).catch(() => null)
+      return !!res?.ok
+    })
+    const showBar = (startedAt: number) => {
+      if (document.body) bar.show(startedAt)
+      else document.addEventListener('DOMContentLoaded', () => bar.show(startedAt), { once: true })
+    }
+
     const setCapturing = (status: CaptureStatus) => {
+      const was = capturing
       capturing = status.capturing
       tellMain()
+      if (capturing && status.startedAt) showBar(status.startedAt)
+      if (!capturing && bar.isShown()) bar.hide(was)
       if (capturing) {
         if (document.readyState === 'loading')
           document.addEventListener('DOMContentLoaded', recordLoad, { once: true })
@@ -81,7 +94,7 @@ export default defineContentScript({
     document.addEventListener(
       'click',
       (e) => {
-        if (!capturing || !(e.target instanceof Element)) return
+        if (!capturing || !(e.target instanceof Element) || bar.contains(e.target)) return
         const el = clickTarget(e.target)
         record({
           type: 'click',
@@ -167,7 +180,13 @@ function setupConnectPage() {
         type: PAGE_MSG.hello,
         version: state.version,
         linked: state.linked,
+        mic: state.mic.status,
+        micLabel: state.mic.label,
       })
+    }
+
+    if (e.data.type === PAGE_MSG.openMicSetup) {
+      await sendToBackground({ type: 'openMicSetup' })
     }
 
     if (e.data.type === PAGE_MSG.connect) {

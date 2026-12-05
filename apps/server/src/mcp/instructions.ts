@@ -15,7 +15,8 @@ export const PROCESSING_INSTRUCTIONS = `# Processing a ModFactory flow
 You are analyzing a recording of a real business user doing their job in a legacy app, while talking out loud. Your output becomes the shared, structured knowledge the team uses to modernize this app. Work from evidence in the capture. Do not invent behaviour you cannot see.
 
 ## Read the capture
-- The transcript (type "transcript") is the participant's own words. It is the best source for intent, pain and unwritten rules.
+- The transcript (type "transcript") is the participant's own words. It is the best source for intent, pain and unwritten rules. Participants are asked to say what they're doing and why, what they like, what's hard to use, and ideas for improvements: turn likes into requirements to keep, and ideas into improvements.
+- Transcripts are added after speech is transcribed, so their seq numbers come later than the clicks they describe. Line events up by t (ms since the flow started), not by seq. "audio" events are the recordings behind the transcript; you can ignore them.
 - clicks, inputs and navigation show what they actually did. network events show the backend calls behind each screen, with request/response bodies and timing.
 - Each event has a seq number. Use get_flow_events with afterSeq to page through everything; filter with types when you only need some.
 - Cite evidence: put the seq numbers of the events behind each finding in eventRefs. This is what links findings to the timeline in the console.

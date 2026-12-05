@@ -38,14 +38,48 @@
         </div>
         <div id="last-flow" class="card done" hidden>
           <div class="row">
-            <strong>Flow captured</strong>
+            <strong>Recording saved</strong>
             <span class="muted small" id="last-count"></span>
           </div>
-          <p class="muted small" style="margin: 4px 0 0">It's on the ModFactory server, ready for your AI to process.</p>
+          <p class="muted small" style="margin: 4px 0 0">Thank you! It's saved on the ModFactory server.</p>
           <button id="view-flow" type="button">View in ModFactory</button>
         </div>
-        <button id="flow-btn" type="button">Start flow</button>
-        <p class="muted small" id="voice-note">Voice narration isn't wired up yet. Clicks, inputs, pages, network calls and screenshots are captured.</p>
+        <div id="how-to" class="card" style="margin-top: 14px">
+          <strong>How to record</strong>
+          <ol class="guide">
+            <li><span>Open the app you want to show us, and go to where your task starts.</span></li>
+            <li><span>Click <strong>Start recording</strong> below.</span></li>
+            <li>
+              <span>Do your task the way you normally would, and <strong>talk out loud</strong> as you go. Tell us:</span>
+            </li>
+          </ol>
+          <ul class="tips indent">
+            <li>what you're doing at each step, and why</li>
+            <li>what you like about the system</li>
+            <li>what is slow, confusing or hard to use</li>
+            <li>any ideas that would make it better</li>
+          </ul>
+          <ol class="guide" start="4" style="counter-reset: step 3">
+            <li><span>When you're finished, click <strong>Stop recording</strong>.</span></li>
+          </ol>
+        </div>
+        <div id="recording-tips" class="card" style="margin-top: 14px" hidden>
+          <strong>Keep talking as you go</strong>
+          <ul class="tips">
+            <li>What you're doing, and why</li>
+            <li>What you like</li>
+            <li>What's slow, confusing or hard</li>
+            <li>Ideas to make it better</li>
+          </ul>
+          <p class="muted small" style="margin: 8px 0 0">Finished? Click <strong>Stop recording</strong>. You can also use the red button at the bottom of the page.</p>
+        </div>
+        <div class="mic-row" id="mic-row">
+          <span class="dot" id="mic-dot"></span>
+          <span id="mic-text" style="flex: 1"></span>
+          <button id="mic-setup" type="button" class="link">Change</button>
+        </div>
+        <p class="warn" id="mic-warn" hidden></p>
+        <button id="flow-btn" type="button">Start recording</button>
         <p class="error" id="flow-error" hidden></p>
         <div class="footer"><button id="unlink" type="button" class="link">Unlink this browser</button></div>
       </section>

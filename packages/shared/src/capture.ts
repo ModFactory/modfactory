@@ -73,6 +73,14 @@ export const ScreenshotEvent = z.object({
   height: z.number().int().optional(),
 })
 
+/** A clip of the participant's narration, stored as a blob. Its transcript arrives as transcript events. */
+export const AudioEvent = z.object({
+  ...base,
+  type: z.literal('audio'),
+  blobId: z.string(),
+  durationMs: z.number().int().nonnegative(),
+})
+
 export const MarkerEvent = z.object({
   ...base,
   type: z.literal('marker'),
@@ -86,6 +94,7 @@ export const CaptureEvent = z.discriminatedUnion('type', [
   NetworkEvent,
   TranscriptEvent,
   ScreenshotEvent,
+  AudioEvent,
   MarkerEvent,
 ])
 export type CaptureEvent = z.infer<typeof CaptureEvent>

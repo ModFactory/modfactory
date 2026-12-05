@@ -3,12 +3,14 @@ import { ApiError, api, normalizeServerUrl } from '@/lib/api'
 import type {
   BgRequest,
   CaptureStatus,
+  OffscreenRequest,
   PendingConnect,
   PublicState,
   Result,
   TabEvent,
   TabPush,
 } from '@/lib/messages'
+import { type Clip, getMic, micStatus, openMicSetup, updateMic } from '@/lib/mic'
 import {
   type FlowState,
   getFlow,
@@ -62,7 +64,12 @@ export default defineBackground(() => {
 
   async function publicState(): Promise<PublicState> {
     await queueLoaded
-    const [link, flow, last] = await Promise.all([getLink(), getFlow(), getLastFlow()])
+    const [link, flow, last, mic] = await Promise.all([
+      getLink(),
+      getFlow(),
+      getLastFlow(),
+      getMic(),
+    ])
     return {
       version: browser.runtime.getManifest().version,
       serverUrl: link.serverUrl,
@@ -86,6 +93,14 @@ export default defineBackground(() => {
           }
         : null,
       lastError,
+      mic: {
+        status: micStatus(mic),
+        label: mic.label,
+        live: narration.live,
+        clips: narration.clips,
+        pending: narration.uploads.size,
+        error: narration.error,
+      },
     }
   }
 
@@ -174,6 +189,116 @@ export default defineBackground(() => {
     return { ok: true }
   }
 
+  /* ---------------------------- narration --------------------------- */
+
+  const narration = {
+    live: false,
+    clips: 0,
+    error: null as string | null,
+    uploads: new Set<Promise<void>>(),
+  }
+
+  async function ensureRecorder() {
+    const contexts = await browser.runtime.getContexts({ contextTypes: ['OFFSCREEN_DOCUMENT'] })
+    if (contexts.length) return
+    await browser.offscreen.createDocument({
+      url: browser.runtime.getURL('/offscreen.html'),
+      reasons: ['USER_MEDIA'],
+      justification: "Record the participant's narration while they capture a flow.",
+    })
+  }
+
+  const toRecorder = <T>(msg: OffscreenRequest) => browser.runtime.sendMessage(msg) as Promise<T>
+
+  /** Start recording narration for a flow. Never fails the flow: clicks are still captured. */
+  async function startNarration(startedAt: number) {
+    narration.clips = 0
+    narration.error = null
+    narration.live = false
+    const mic = await getMic()
+    const status = micStatus(mic)
+    if (status === 'off') return
+    if (status !== 'ready') {
+      narration.error =
+        status === 'blocked'
+          ? 'Microphone is blocked, so your voice is not being recorded. Open microphone setup to fix it.'
+          : 'Microphone not set up, so your voice is not being recorded. Open microphone setup first.'
+      return
+    }
+    try {
+      await ensureRecorder()
+      const res = await toRecorder<
+        | { ok: true; label: string | null; usedDefault: boolean }
+        | { ok: false; error: string; name: string; permission: PermissionState | 'unknown' }
+      >({ target: 'offscreen', type: 'start', deviceId: mic.deviceId, flowStartedAt: startedAt })
+      if (res.ok) {
+        narration.live = true
+        if (res.usedDefault) await updateMic({ deviceId: 'default', label: res.label })
+        return
+      }
+      if (res.permission !== 'unknown') await updateMic({ permission: res.permission })
+      narration.error =
+        res.name === 'NotAllowedError'
+          ? 'ModCap is not allowed to use the microphone. Open microphone setup to fix it.'
+          : `Could not start the microphone: ${res.error}`
+    } catch (err) {
+      narration.error = `Could not start the microphone: ${err instanceof Error ? err.message : err}`
+    }
+  }
+
+  /** Stop recording and wait (up to a minute) for the last clips to be transcribed. */
+  async function stopNarration() {
+    if (narration.live) {
+      narration.live = false
+      try {
+        const res = await toRecorder<{ ok: true; clips: Clip[] }>({
+          target: 'offscreen',
+          type: 'stop',
+        })
+        for (const clip of res.clips ?? []) uploadClip(clip)
+      } catch {
+        // Recorder already gone.
+      }
+      await browser.offscreen.closeDocument().catch(() => {})
+    }
+    const pending = [...narration.uploads]
+    if (pending.length) await Promise.race([Promise.allSettled(pending), sleep(60_000)])
+  }
+
+  /** Send a clip to the server for transcription, then put it on the flow's timeline. */
+  function uploadClip(clip: Clip) {
+    const job = (async () => {
+      const [flow, link] = await Promise.all([getFlow(), getLink()])
+      if (!flow || !link.token) return
+      for (let attempt = 0; attempt < 4; attempt++) {
+        try {
+          const res = await api.uploadAudio(link.serverUrl, link.token, flow.id, clip)
+          const at = flow.startedAt
+          await enqueue(null, [
+            { type: 'audio', blobId: res.blobId, durationMs: clip.durationMs, ts: at + clip.t },
+            ...res.segments.map((seg) => ({
+              type: 'transcript' as const,
+              text: seg.text,
+              tEnd: seg.tEnd,
+              ts: at + seg.t,
+            })),
+          ])
+          narration.clips++
+          if (res.transcription === 'off')
+            narration.error =
+              'Your voice is recorded, but this server has transcription turned off.'
+          return
+        } catch (err) {
+          if (err instanceof ApiError && [400, 401, 404, 409].includes(err.status)) return
+          await sleep(2000 * (attempt + 1))
+        }
+      }
+      narration.error = 'Some narration could not be sent to ModFactory.'
+    })()
+    narration.uploads.add(job)
+    void job.finally(() => narration.uploads.delete(job))
+  }
+
   /* ------------------------------ flows ----------------------------- */
 
   async function startFlow(): Promise<Result> {
@@ -204,6 +329,7 @@ export default defineBackground(() => {
       if (!(await pushStatus(tab.id, { type: 'captureStatus', capturing: true, startedAt })))
         await ensureContentScripts(tab.id)
       void screenshot(tab.id)
+      await startNarration(startedAt)
       return { ok: true }
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
@@ -217,7 +343,10 @@ export default defineBackground(() => {
   async function stopFlow(): Promise<Result> {
     if (!(await getFlow())) return { ok: true }
     const link = await getLink()
-    await enqueue(null, [{ type: 'marker', label: 'Flow stopped', ts: Date.now() }])
+    const stoppedAt = Date.now()
+    // The last words are usually the best ones: get them transcribed before closing the flow.
+    await stopNarration()
+    await enqueue(null, [{ type: 'marker', label: 'Flow stopped', ts: stoppedAt }])
     // Take the flow out of storage atomically, so no tab can add events after the stop marker.
     const flow = await withFlow(async (f) => {
       await setFlow(null)
@@ -497,10 +626,20 @@ export default defineBackground(() => {
       }
       case 'connectDecision':
         return connectDecision(msg.requestId, msg.accept)
+      case 'audioClip':
+        uploadClip(msg.clip)
+        return { ok: true }
+      case 'micPermission':
+        if (msg.state !== 'unknown') await updateMic({ permission: msg.state })
+        return { ok: true }
+      case 'openMicSetup':
+        await openMicSetup()
+        return { ok: true }
     }
   }
 
   browser.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+    if ((msg as { target?: string })?.target === 'offscreen') return
     handle(msg as BgRequest, sender).then(sendResponse, (err) =>
       sendResponse({ ok: false, error: err instanceof Error ? err.message : String(err) }),
     )
@@ -517,6 +656,10 @@ export default defineBackground(() => {
   // Service worker woke up mid-flow: restore badge and send anything left over.
   void getFlow().then(async (flow) => {
     await setBadge(!!flow)
+    if (flow) {
+      const recorders = await browser.runtime.getContexts({ contextTypes: ['OFFSCREEN_DOCUMENT'] })
+      narration.live = recorders.length > 0
+    }
     await queueLoaded
     if (flow && queue.length) scheduleFlush(0)
   })

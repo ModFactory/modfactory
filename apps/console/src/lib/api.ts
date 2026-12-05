@@ -47,6 +47,12 @@ export interface Info {
     downloadUrl: string | null
     storeUrl: string | null
   }
+  /** Local speech-to-text for narration. */
+  transcription: {
+    status: 'off' | 'idle' | 'loading' | 'ready' | 'error'
+    model: string
+    error: string | null
+  }
 }
 
 export interface User {

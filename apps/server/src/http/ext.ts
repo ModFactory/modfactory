@@ -3,6 +3,7 @@
 import { zValidator } from '@hono/zod-validator'
 import {
   ExtAppendEventsRequest,
+  ExtAudioRequest,
   ExtLinkRequest,
   type ExtLinkResponse,
   ExtStartFlowRequest,
@@ -13,6 +14,7 @@ import { and, eq } from 'drizzle-orm'
 import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { cors } from 'hono/cors'
+import { z } from 'zod'
 import { db, now, schema } from '../db/index.ts'
 import * as domain from '../domain.ts'
 import { bus } from '../lib/bus.ts'
@@ -67,6 +69,7 @@ ext.post('/link', zValidator('json', ExtLinkRequest), (c) => {
 })
 
 ext.use('/me', requireParticipant)
+ext.use('/transcribe', requireParticipant, bodyLimit({ maxSize: 2 * 1024 * 1024 }))
 ext.use('/flows', requireParticipant)
 ext.use('/flows/*', requireParticipant)
 
@@ -108,3 +111,17 @@ ext.post('/flows/:id/stop', zValidator('json', ExtStopFlowRequest), (c) => {
   domain.stopFlow(flowId, c.req.valid('json').endedAt)
   return c.json({ ok: true })
 })
+
+/** One clip of narration: stored, transcribed, and handed back for ModCap to put on the timeline. */
+ext.post('/flows/:id/audio', zValidator('json', ExtAudioRequest), async (c) => {
+  const flowId = c.req.param('id')
+  ownFlow(flowId, c.get('participant').id)
+  return c.json(await domain.addAudio(flowId, c.req.valid('json')))
+})
+
+/** ModCap's microphone test: transcribe a few seconds, keep nothing. */
+ext.post(
+  '/transcribe',
+  zValidator('json', z.object({ wav: z.string().max(1_500_000) })),
+  async (c) => c.json(await domain.transcribeTest(c.req.valid('json').wav)),
+)

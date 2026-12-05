@@ -10,6 +10,7 @@
 import {
   CONNECT_META_NAME,
   type ConnectConfig,
+  type MicStatus,
   PAGE_MSG,
   type PageMessage,
 } from '@modfactory/shared'
@@ -18,12 +19,16 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 export interface ModcapPresence {
   detected: boolean
   version: string | null
+  /** Undefined: this ModCap predates voice capture. */
+  mic?: MicStatus
+  micLabel?: string | null
 }
 
 type ConnectResult = { ok: true; participantName?: string } | { ok: false; error: string }
 
-const post = (type: typeof PAGE_MSG.ping | typeof PAGE_MSG.connect) =>
-  window.postMessage({ source: 'modfactory-page', type }, location.origin)
+const post = (
+  type: typeof PAGE_MSG.ping | typeof PAGE_MSG.connect | typeof PAGE_MSG.openMicSetup,
+) => window.postMessage({ source: 'modfactory-page', type }, location.origin)
 
 export function useModcap(config: ConnectConfig) {
   const [presence, setPresence] = useState<ModcapPresence>({ detected: false, version: null })
@@ -47,8 +52,12 @@ export function useModcap(config: ConnectConfig) {
     const onMessage = (e: MessageEvent<PageMessage>) => {
       if (e.source !== window || e.data?.source !== 'modcap') return
       if (e.data.type === PAGE_MSG.hello) {
-        const { version } = e.data
-        setPresence((p) => (p.detected && p.version === version ? p : { detected: true, version }))
+        const { version, mic, micLabel } = e.data
+        setPresence((p) =>
+          p.detected && p.version === version && p.mic === mic && p.micLabel === micLabel
+            ? p
+            : { detected: true, version, mic, micLabel },
+        )
       }
       if (e.data.type === PAGE_MSG.connectResult) {
         const { ok, error, participantName } = e.data
@@ -78,7 +87,10 @@ export function useModcap(config: ConnectConfig) {
     [],
   )
 
-  return { ...presence, connect }
+  /** ModCap opens its microphone setup window (Chrome only lets its own page ask for the mic). */
+  const openMicSetup = useCallback(() => post(PAGE_MSG.openMicSetup), [])
+
+  return { ...presence, connect, openMicSetup }
 }
 
 /** Compare dotted versions: negative if a < b. */

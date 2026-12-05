@@ -13,6 +13,7 @@ import { bus } from '../lib/bus.ts'
 import { hashPassword, hashToken, verifyPassword } from '../lib/crypto.ts'
 import { newId, newSecret } from '../lib/ids.ts'
 import { findModcapBuild } from '../lib/modcap.ts'
+import { transcriberStatus } from '../lib/transcribe.ts'
 import { VERSION } from '../version.ts'
 import {
   type Env,
@@ -48,6 +49,7 @@ api.get('/info', (c) => {
       downloadUrl: build?.zipPath ? '/downloads/modcap.zip' : null,
       storeUrl: config.modcapInstallUrl || null,
     },
+    transcription: transcriberStatus(),
   })
 })
 

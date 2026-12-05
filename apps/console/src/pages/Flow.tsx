@@ -9,6 +9,7 @@ import {
   Keyboard,
   type LucideIcon,
   MessageSquareQuote,
+  Mic,
   MousePointerClick,
   Navigation,
   Sparkles,
@@ -120,6 +121,7 @@ const EVENT_ICON: Record<string, LucideIcon> = {
   navigation: Navigation,
   network: Globe,
   transcript: MessageSquareQuote,
+  audio: Mic,
   screenshot: Camera,
   marker: Flag,
 }
@@ -134,7 +136,9 @@ function Timeline({ flowId }: { flowId: string }) {
         .then((r) => r.events),
     getNextPageParam: (last) => (last.length === PAGE ? last.at(-1)?.seq : undefined),
   })
-  const events = q.data?.pages.flat() ?? []
+  // Narration is transcribed after the fact, so it arrives later than the clicks it describes:
+  // show everything in the order it happened.
+  const events = (q.data?.pages.flat() ?? []).sort((a, b) => a.t - b.t || a.seq - b.seq)
 
   return (
     <Card className="self-start">
@@ -227,6 +231,20 @@ function EventRow({ e }: { e: FlowEvent }) {
       )
       break
     }
+    case 'audio':
+      body = p.blobId ? (
+        // biome-ignore lint/a11y/useMediaCaption: the transcript rows next to it are the captions
+        <audio
+          controls
+          preload="none"
+          src={`/api/blobs/${str(p.blobId)}`}
+          className="h-8 w-full max-w-xs"
+          aria-label={`Narration at ${offset(e.t)}`}
+        />
+      ) : (
+        'Narration'
+      )
+      break
     case 'screenshot':
       body = p.blobId ? (
         <a href={`/api/blobs/${str(p.blobId)}`} target="_blank" rel="noreferrer">

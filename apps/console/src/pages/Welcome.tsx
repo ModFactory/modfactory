@@ -1,6 +1,7 @@
 /**
  * First-run setup wizard:
- *   admin → your AI → project → participant → install ModCap → verify → connect → record → process.
+ *   admin → your AI → project → participant → install ModCap → verify → connect → microphone →
+ *   record → process.
  *
  * The developer's AI comes first on purpose: it's the instant win, and it frames ModFactory
  * as a tool for *their* AI. The wizard comes back to the AI at the end to process the flow.
@@ -17,6 +18,7 @@ import {
   ExternalLink,
   Eye,
   EyeOff,
+  Mic,
   Puzzle,
   Sparkles,
 } from 'lucide-react'
@@ -59,6 +61,8 @@ interface Onboarding {
 
 /** Per-user flag: the "Your AI" step was finished or skipped. */
 const aiStepKey = (userId: string) => `modfactory.welcome.ai.${userId}`
+/** Per-user flag: the microphone step was finished or skipped. */
+const micStepKey = (userId: string) => `modfactory.welcome.mic.${userId}`
 
 const values = (e: FormEvent<HTMLFormElement>) =>
   Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>
@@ -166,6 +170,11 @@ export function WelcomePage() {
     localStorage.setItem(aiStepKey(user.id), how)
     setAiDone(true)
   }
+  const [micDone, setMicDone] = useState(() => !!localStorage.getItem(micStepKey(user.id)))
+  const finishMic = (how: 'done' | 'skipped') => {
+    localStorage.setItem(micStepKey(user.id), how)
+    setMicDone(true)
+  }
 
   if (onboarding.isPending || !info) return <Spinner />
   if (onboarding.error) return <ErrorText error={onboarding.error} />
@@ -179,7 +188,10 @@ export function WelcomePage() {
     return <VerifyStep info={info} version={modcap.version} onContinue={() => setVerified(true)} />
   if (!participant.linkedAt)
     return <ConnectStep info={info} participant={participant} connect={modcap.connect} />
-  if (!latestFlow || latestFlow.status === 'capturing') return <RecordStep data={onboarding.data} />
+  const recording = !latestFlow || latestFlow.status === 'capturing'
+  if (recording && !micDone && latestFlow?.status !== 'capturing')
+    return <MicStep info={info} modcap={modcap} onDone={finishMic} />
+  if (recording) return <RecordStep data={onboarding.data} micLabel={modcap.micLabel} />
   return <ProcessStep data={onboarding.data} />
 }
 
@@ -481,6 +493,115 @@ function ConnectStep({
   )
 }
 
+/* ------------------------------ 8. Microphone ----------------------------- */
+
+function MicStep({
+  info,
+  modcap,
+  onDone,
+}: {
+  info: Info
+  modcap: ReturnType<typeof useModcap>
+  onDone: (how: 'done' | 'skipped') => void
+}) {
+  const { mic, micLabel } = modcap
+  const speech = info.transcription
+  return (
+    <WizardFrame
+      step="Microphone"
+      title="Let ModCap hear you"
+      sub="While you record, talk through what you're doing. ModCap records your voice with your clicks, and your ModFactory server turns it into text, right here on this machine."
+      footer={
+        <button type="button" className="hover:text-fg" onClick={() => onDone('skipped')}>
+          Record without my voice
+        </button>
+      }
+    >
+      <div className="space-y-6">
+        {mic === undefined ? (
+          <Status tone="warn">
+            This copy of ModCap can't record voice yet.{' '}
+            {info.modcap.downloadUrl && (
+              <>
+                <a href={info.modcap.downloadUrl} download className="text-accent hover:underline">
+                  Download the latest ModCap
+                </a>
+                , unpack it over the old folder, then click the reload icon on ModCap in
+                chrome://extensions.
+              </>
+            )}
+          </Status>
+        ) : mic === 'ready' ? (
+          <Status tone="ok">
+            Microphone ready
+            {micLabel && <span className="text-muted"> · {micLabel}</span>}
+          </Status>
+        ) : mic === 'off' ? (
+          <Status tone="warn">Voice recording is turned off in ModCap.</Status>
+        ) : mic === 'blocked' ? (
+          <Status tone="warn">Chrome is blocking ModCap from using the microphone.</Status>
+        ) : (
+          <Status tone="waiting">ModCap can't hear you yet.</Status>
+        )}
+
+        {mic !== undefined && mic !== 'ready' && (
+          <Steps>
+            <span>
+              Click <strong className="text-fg">Set up microphone</strong>. A small ModCap window
+              opens.
+            </span>
+            <span>
+              Click <strong className="text-fg">Allow microphone</strong>, then{' '}
+              <strong className="text-fg">Allow</strong> when Chrome asks.
+            </span>
+            <span>
+              Your computer's default microphone is already picked. Change it if you use a headset.
+            </span>
+            <span>
+              Click <strong className="text-fg">Test my microphone</strong> and say a sentence.
+            </span>
+          </Steps>
+        )}
+
+        {speech.status === 'loading' && (
+          <Status tone="busy">
+            Your server is downloading its speech model (one time, about 80 MB)…
+          </Status>
+        )}
+        {(speech.status === 'error' || speech.status === 'off') && (
+          <Status tone="warn">
+            {speech.status === 'off'
+              ? 'Transcription is turned off on this server. Your voice is saved, but not turned into text.'
+              : `This server can't transcribe yet: ${speech.error}`}
+          </Status>
+        )}
+
+        {mic === 'ready' ? (
+          <div className="space-y-3">
+            <Button className="w-full py-2.5" onClick={() => onDone('done')}>
+              Continue <ArrowRight className="size-4" />
+            </Button>
+            <button
+              type="button"
+              onClick={modcap.openMicSetup}
+              className="w-full text-center text-xs text-muted hover:text-fg"
+            >
+              Change microphone or test again
+            </button>
+          </div>
+        ) : (
+          mic !== undefined && (
+            <Button className="w-full py-2.5" onClick={modcap.openMicSetup}>
+              <Mic className="size-4" />
+              {mic === 'off' ? 'Turn voice recording on' : 'Set up microphone'}
+            </Button>
+          )
+        )}
+      </div>
+    </WizardFrame>
+  )
+}
+
 function Row({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="flex items-center justify-between gap-4 px-4 py-3">
@@ -670,7 +791,7 @@ function PromptRow({ text }: { text: string }) {
 
 /* -------------------------------- 8. Record ------------------------------- */
 
-function RecordStep({ data }: { data: Onboarding }) {
+function RecordStep({ data, micLabel }: { data: Onboarding; micLabel?: string | null }) {
   const { project, latestFlow } = data
   const appUrl = project?.targetUrl
 
@@ -678,13 +799,13 @@ function RecordStep({ data }: { data: Onboarding }) {
     <WizardFrame
       step="Record"
       title="Record your first flow"
-      sub="Do a real task the way you normally would, and say out loud what you're doing and why. The complaints are the good part."
+      sub="Do a real task the way you normally would, and talk out loud the whole time, like you're showing a new coworker."
       footer={<ConsoleLink projectId={project?.id} />}
     >
       <div className="space-y-6">
         <Steps>
           <span className="flex flex-wrap items-center gap-2">
-            Open the app you want to capture
+            Open the app you want to show, and go to where your task starts
             {appUrl && (
               <a
                 href={appUrl}
@@ -697,12 +818,21 @@ function RecordStep({ data }: { data: Onboarding }) {
             )}
           </span>
           <span>
-            Click the ModCap icon in the toolbar, then{' '}
-            <strong className="text-fg">Start flow</strong>.
+            Click the ModCap icon in Chrome's toolbar, then{' '}
+            <strong className="text-fg">Start recording</strong>.
           </span>
-          <span>Work through the task, explaining as you go.</span>
           <span>
-            Click <strong className="text-fg">Stop flow</strong> when you're done.
+            Do your task, and <strong className="text-fg">say out loud</strong>:
+            <ul className="mt-1.5 list-disc space-y-0.5 pl-5 text-muted">
+              <li>what you're doing at each step, and why</li>
+              <li>what you like about the system</li>
+              <li>what is slow, confusing or hard to use</li>
+              <li>ideas that would make it better</li>
+            </ul>
+          </span>
+          <span>
+            When you're finished, click <strong className="text-fg">Stop recording</strong> on the
+            red bar at the bottom of the page (or in the ModCap icon).
           </span>
         </Steps>
 
@@ -711,14 +841,17 @@ function RecordStep({ data }: { data: Onboarding }) {
             Recording · <span className="font-mono">{latestFlow.eventCount}</span> events so far
           </Status>
         ) : (
-          <Status tone="waiting">Waiting for your first flow…</Status>
+          <Status tone="waiting">
+            Waiting for your first recording…
+            {micLabel && <span className="text-muted"> Voice: {micLabel}</span>}
+          </Status>
         )}
       </div>
     </WizardFrame>
   )
 }
 
-/* ------------------------------- 9. Process ------------------------------- */
+/* ------------------------------ 10. Process ------------------------------- */
 
 function ProcessStep({ data }: { data: Onboarding }) {
   const navigate = useNavigate()

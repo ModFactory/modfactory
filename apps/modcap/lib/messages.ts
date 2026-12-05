@@ -3,7 +3,8 @@
  * and the background service worker. Page <-> extension messages live in
  * @modfactory/shared (PAGE_MSG) because the server's /connect page speaks them too.
  */
-import type { CaptureEvent, ConnectConfig, ExtLinkResponse } from '@modfactory/shared'
+import type { CaptureEvent, ConnectConfig, ExtLinkResponse, MicStatus } from '@modfactory/shared'
+import type { Clip } from './mic'
 
 /** A capture event as recorded in a tab: absolute timestamp, `t` is filled in by the background. */
 export type TabEvent = DistributiveOmit<CaptureEvent, 't'> & { ts: number }
@@ -19,6 +20,18 @@ export interface PublicState {
   /** Last finished flow, with its console URL. Cleared when the next flow starts. */
   lastFlow: { id: string; url: string; eventCount: number; endedAt: number } | null
   lastError: string | null
+  mic: {
+    status: MicStatus
+    label: string | null
+    /** Recording narration in the current flow right now. */
+    live: boolean
+    /** Narration clips sent and transcribed in the current flow. */
+    clips: number
+    /** Clips still uploading or being transcribed. */
+    pending: number
+    /** Why narration isn't being recorded, if it should be. */
+    error: string | null
+  }
 }
 
 export type BgRequest =
@@ -39,6 +52,16 @@ export type BgRequest =
   /** confirm window -> bg */
   | { type: 'getConnectRequest'; requestId: string }
   | { type: 'connectDecision'; requestId: string; accept: boolean }
+  /** offscreen recorder -> bg: one clip of narration */
+  | { type: 'audioClip'; clip: Clip }
+  /** extension page -> bg: what Chrome says about mic permission now */
+  | { type: 'micPermission'; state: PermissionState | 'unknown' }
+  | { type: 'openMicSetup' }
+
+/** bg -> offscreen recorder */
+export type OffscreenRequest =
+  | { target: 'offscreen'; type: 'start'; deviceId: string; flowStartedAt: number }
+  | { target: 'offscreen'; type: 'stop' }
 
 /** bg -> content script, pushed when capture starts or stops. */
 export type TabPush = { type: 'captureStatus'; capturing: boolean; startedAt: number | null }

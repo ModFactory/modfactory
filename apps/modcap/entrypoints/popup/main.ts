@@ -1,6 +1,6 @@
 import '@/lib/ui.css'
 import { type PublicState, type Result, sendToBackground } from '@/lib/messages'
-import { VOICE_CAPTURE_AVAILABLE } from '@/lib/voice'
+import { queryMicPermission } from '@/lib/mic'
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
 
@@ -24,7 +24,6 @@ function render(state: PublicState) {
   $('version').textContent = `v${state.version}`
   $('link-view').hidden = state.linked
   $('linked-view').hidden = !state.linked
-  $('voice-note').hidden = VOICE_CAPTURE_AVAILABLE
 
   if (!state.linked) {
     const server = $<HTMLInputElement>('server')
@@ -47,15 +46,54 @@ function render(state: PublicState) {
   $('rec').hidden = !flow
   $('flow-stats').hidden = !flow
   const btn = $<HTMLButtonElement>('flow-btn')
-  btn.textContent = flow ? 'Stop flow' : last ? 'Start another flow' : 'Start flow'
+  btn.textContent = busy
+    ? flow
+      ? 'Saving your recording…'
+      : 'Starting…'
+    : flow
+      ? 'Stop recording'
+      : last
+        ? 'Start another recording'
+        : 'Start recording'
   btn.className = flow ? 'stop' : last ? 'secondary' : ''
   btn.disabled = busy
+  $('how-to').hidden = !!flow || !!last
+  $('recording-tips').hidden = !flow
+  renderMic(state)
   if (flow) {
     $('timer').textContent = fmt(Date.now() - flow.startedAt)
     $('events').textContent =
       `${flow.eventCount} events${flow.pending ? ` · ${flow.pending} sending` : ''}`
   }
   if (!busy) showError('flow-error', state.lastError)
+}
+
+function renderMic(state: PublicState) {
+  const { mic, flow } = state
+  const dot = $('mic-dot')
+  const name = mic.label ?? 'your default microphone'
+  let text: string
+  let warn: string | null = null
+  if (flow && mic.live) {
+    dot.className = 'dot live'
+    text = `Listening · ${name}${mic.clips ? ' · hearing you ✓' : ''}`
+  } else if (mic.status === 'ready') {
+    dot.className = 'dot on'
+    text = `Voice: ${name}`
+  } else if (mic.status === 'off') {
+    dot.className = 'dot'
+    text = 'Voice recording is off'
+  } else {
+    dot.className = 'dot bad'
+    text = mic.status === 'blocked' ? 'Microphone blocked' : 'Microphone not set up'
+    warn = flow
+      ? null
+      : 'Set up your microphone first, so your comments are recorded with your clicks.'
+  }
+  if (flow && mic.error) warn = mic.error
+  $('mic-text').textContent = text
+  $('mic-setup').textContent = mic.status === 'ready' || mic.status === 'off' ? 'Change' : 'Set up'
+  showError('mic-warn', warn)
 }
 
 async function refresh() {
@@ -93,6 +131,11 @@ $('view-flow').addEventListener('click', async () => {
   window.close()
 })
 
+$('mic-setup').addEventListener('click', async () => {
+  await sendToBackground({ type: 'openMicSetup' })
+  window.close()
+})
+
 $('unlink').addEventListener('click', async () => {
   if (!confirm('Unlink this browser from ModFactory? You will need your participant code again.'))
     return
@@ -100,6 +143,7 @@ $('unlink').addEventListener('click', async () => {
   await refresh()
 })
 
+void queryMicPermission().then((state) => sendToBackground({ type: 'micPermission', state }))
 void sendToBackground<Result>({ type: 'checkLink' }).then(async (res) => {
   await refresh()
   if (!res.ok) showError('link-error', res.error)

@@ -10,6 +10,7 @@ export const WIZARD_STEPS = [
   'Install',
   'Verify',
   'Connect',
+  'Microphone',
   'Record',
   'Process',
 ] as const

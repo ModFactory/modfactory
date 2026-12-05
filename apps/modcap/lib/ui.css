@@ -183,3 +183,107 @@ a {
   /* biome-ignore lint/complexity/noImportantStyles: [hidden] must beat display rules */
   display: none !important;
 }
+select {
+  width: 100%;
+  padding: 9px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+}
+.meter {
+  height: 8px;
+  border-radius: 99px;
+  background: var(--line);
+  overflow: hidden;
+  margin-top: 10px;
+}
+.meter > div {
+  height: 100%;
+  width: 0;
+  background: var(--ok);
+  transition: width 60ms linear;
+}
+.check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 14px 0 0;
+  font-size: 13px;
+  color: var(--text);
+}
+.check input {
+  width: auto;
+}
+.ok {
+  color: var(--ok);
+}
+.heard {
+  font-size: 14px;
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--ok) 10%, var(--panel));
+  border: 1px solid color-mix(in srgb, var(--ok) 35%, var(--line));
+}
+.guide {
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: step;
+}
+.guide li {
+  counter-increment: step;
+  display: flex;
+  gap: 10px;
+  margin-top: 8px;
+  font-size: 13px;
+  line-height: 1.45;
+}
+.guide li::before {
+  content: counter(step);
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 11px;
+  display: grid;
+  place-items: center;
+}
+.tips {
+  margin: 8px 0 0;
+  padding-left: 18px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.mic-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+  font-size: 12px;
+}
+.dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--muted);
+}
+.dot.on {
+  background: var(--ok);
+}
+.dot.bad {
+  background: var(--warn);
+}
+.dot.live {
+  background: var(--danger);
+  animation: pulse 1.2s infinite;
+}
+
+.tips.indent {
+  padding-left: 48px;
+}

@@ -36,6 +36,8 @@
   "allowScripts": {
     "esbuild": true,
     "better-sqlite3": true,
-    "fsevents": false
+    "fsevents": false,
+    "onnxruntime-node": false,
+    "protobufjs": false
   }
 }

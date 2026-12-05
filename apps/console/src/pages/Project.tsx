@@ -67,8 +67,8 @@ function FlowsTable({ flows }: { flows: FlowSummary[] }) {
       <CardHeader title="Flows" />
       {flows.length === 0 ? (
         <Empty icon={<Workflow className="size-6" />} title="No flows yet">
-          Link a participant's browser, then click <span className="text-fg">Start flow</span> in
-          ModCap. Flows show up here live.
+          Link a participant's browser, then click <span className="text-fg">Start recording</span>{' '}
+          in ModCap. Flows show up here live.
         </Empty>
       ) : (
         <table className="w-full text-sm">

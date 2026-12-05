@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>ModCap microphone</title>
+  </head>
+  <body>
+    <main>
+      <header>
+        <img src="/icon/48.png" alt="" />
+        <h1>Set up your microphone</h1>
+      </header>
+
+      <p style="margin-top: 0">
+        While you record a flow, ModCap also records what you <strong>say</strong>, so whoever reads it understands
+        <em>why</em> you did each step, not just what you clicked.
+      </p>
+      <p class="muted small">
+        Your voice goes only to your team's ModFactory server, which turns it into text. ModCap only listens while you
+        are recording a flow.
+      </p>
+
+      <section id="ask" hidden>
+        <button id="allow" type="button">Allow microphone</button>
+        <p class="muted small" style="text-align: center">Chrome will ask you to allow it. Choose <strong>Allow</strong>.</p>
+      </section>
+
+      <section id="blocked" class="card" hidden>
+        <strong class="error" style="font-size: 14px">The microphone is blocked</strong>
+        <ol class="tips">
+          <li>Click <strong>Open Chrome settings</strong> below, find <strong>Microphone</strong>, and choose <strong>Allow</strong>.</li>
+          <li>On a Mac, also open <strong>System Settings → Privacy &amp; Security → Microphone</strong> and turn on <strong>Google Chrome</strong>.</li>
+          <li>Come back here and click <strong>Try again</strong>.</li>
+        </ol>
+        <button id="open-settings" type="button" class="secondary">Open Chrome settings</button>
+        <button id="retry" type="button">Try again</button>
+      </section>
+
+      <section id="ready" hidden>
+        <label for="device">Microphone</label>
+        <select id="device"></select>
+        <div class="meter" aria-hidden="true"><div id="level"></div></div>
+        <p class="muted small" id="level-hint">Say something. The green bar should move when you talk.</p>
+        <p class="warn" id="silent" hidden>
+          ModCap can't hear anything. Try another microphone above, or check that it isn't muted. On a Mac, check
+          System Settings → Privacy &amp; Security → Microphone → Google Chrome.
+        </p>
+
+        <div class="card" style="margin-top: 14px">
+          <strong>Test it</strong>
+          <p class="muted small" style="margin: 4px 0 0">
+            Click the button and say: <em>"This is a test of my microphone."</em>
+          </p>
+          <button id="test" type="button" class="secondary">Test my microphone</button>
+          <div class="heard" id="heard" hidden></div>
+          <p class="error" id="test-error" hidden></p>
+        </div>
+
+        <label class="check"><input type="checkbox" id="enabled" checked /> Record my voice when I record a flow</label>
+        <button id="done" type="button">Done</button>
+      </section>
+      <p class="error" id="error" hidden></p>
+    </main>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

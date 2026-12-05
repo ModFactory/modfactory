@@ -6,11 +6,33 @@ import { beforeAll, describe, expect, it } from 'vitest'
 // Isolated data dir per test run; must be set before the server modules load.
 process.env.MODFACTORY_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'modfactory-test-'))
 process.env.MODFACTORY_LOG = '0'
+process.env.MODFACTORY_TRANSCRIBE = '0'
 
 const { runMigrations } = await import('../src/db/index.ts')
 const { createApp } = await import('../src/http/app.ts')
 runMigrations()
 const app = createApp()
+const { setTranscriberForTests, decodeWav } = await import('../src/lib/transcribe.ts')
+
+/** A WAV of `ms` milliseconds of a quiet tone, the shape ModCap uploads. */
+function wav(ms: number) {
+  const n = Math.round((ms / 1000) * 16000)
+  const buf = Buffer.alloc(44 + n * 2)
+  buf.write('RIFF', 0)
+  buf.writeUInt32LE(36 + n * 2, 4)
+  buf.write('WAVEfmt ', 8)
+  buf.writeUInt32LE(16, 16)
+  buf.writeUInt16LE(1, 20)
+  buf.writeUInt16LE(1, 22)
+  buf.writeUInt32LE(16000, 24)
+  buf.writeUInt32LE(32000, 28)
+  buf.writeUInt16LE(2, 32)
+  buf.writeUInt16LE(16, 34)
+  buf.write('data', 36)
+  buf.writeUInt32LE(n * 2, 40)
+  for (let i = 0; i < n; i++) buf.writeInt16LE(Math.round(Math.sin(i / 10) * 3000), 44 + i * 2)
+  return buf.toString('base64')
+}
 
 const json = (body: unknown, headers: Record<string, string> = {}) => ({
   method: 'POST',
@@ -182,6 +204,58 @@ describe('participant link → capture → MCP processing', () => {
       findingCount: 1,
       processedByModel: 'Test Model',
     })
+  })
+
+  it('stores narration clips and returns transcript segments on the flow timeline', async () => {
+    const auth = { authorization: `Bearer ${extToken}` }
+    const start = await app.request(
+      '/api/ext/flows',
+      json({ startUrl: 'https://legacy.test/' }, auth),
+    )
+    const voiceFlow = (await start.json()).flowId as string
+
+    // Transcription off: audio is still stored.
+    let res = await app.request(
+      `/api/ext/flows/${voiceFlow}/audio`,
+      json({ t: 4000, durationMs: 2000, wav: wav(2000) }, auth),
+    )
+    expect(res.status).toBe(200)
+    expect(await res.json()).toMatchObject({ transcription: 'off', segments: [] })
+
+    setTranscriberForTests(async (pcm) => {
+      expect(pcm.length).toBe(32000)
+      return [{ start: 200, end: 1800, text: 'This tree view is where I find invoices.' }]
+    })
+    res = await app.request(
+      `/api/ext/flows/${voiceFlow}/audio`,
+      json({ t: 9000, durationMs: 2000, wav: wav(2000) }, auth),
+    )
+    const body = await res.json()
+    expect(body).toMatchObject({
+      transcription: 'ok',
+      segments: [{ t: 9200, tEnd: 10800, text: 'This tree view is where I find invoices.' }],
+    })
+    const blob = await app.request(`/api/blobs/${body.blobId}`, { headers: { cookie } })
+    expect(blob.headers.get('content-type')).toBe('audio/wav')
+    expect(decodeWav(Buffer.from(await blob.arrayBuffer())).pcm.length).toBe(32000)
+
+    const test = await app.request('/api/ext/transcribe', json({ wav: wav(2000) }, auth))
+    expect(await test.json()).toEqual({
+      transcription: 'ok',
+      text: 'This tree view is where I find invoices.',
+    })
+    setTranscriberForTests(null)
+
+    // Not someone else's flow, not garbage.
+    expect(
+      (
+        await app.request(
+          `/api/ext/flows/${voiceFlow}/audio`,
+          json({ t: 0, durationMs: 1, wav: 'AAAA' }, auth),
+        )
+      ).status,
+    ).toBe(400)
+    await app.request(`/api/ext/flows/${voiceFlow}/stop`, json({}, auth))
   })
 
   it('danger zone: guards, then deletes project data, then resets everything', async () => {

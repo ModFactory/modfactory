@@ -6,6 +6,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import {
   type CaptureEvent,
+  type ExtAudioRequest,
+  type ExtAudioResponse,
   FINDING_KINDS,
   type FindingKind,
   type FlowStatus,
@@ -15,6 +17,7 @@ import { config } from './config.ts'
 import { db, now, schema } from './db/index.ts'
 import { bus } from './lib/bus.ts'
 import { newId, newParticipantCode } from './lib/ids.ts'
+import { decodeWav, SAMPLE_RATE, transcribe } from './lib/transcribe.ts'
 
 const { projects, participants, flows, flowEvents, findings, blobs, users } = schema
 
@@ -275,15 +278,8 @@ const LATE_EVENT_GRACE_MS = 2 * 60_000
 
 /** Append a batch of capture events. Idempotent per (flow, seq), so ModCap can retry safely. */
 export function appendEvents(flowId: string, fromSeq: number, events: CaptureEvent[]) {
-  const flow = db.select().from(flows).where(eq(flows.id, flowId)).get()
-  if (!flow) throw new DomainError(`Flow ${flowId} not found`, 404)
-  // Accept stragglers for a short grace period after Stop: ModCap may still be flushing its queue.
-  const inGrace =
-    flow.status === 'unprocessed' &&
-    !!flow.endedAt &&
-    Date.now() - Date.parse(flow.endedAt) < LATE_EVENT_GRACE_MS
-  if (flow.status !== 'capturing' && !inGrace)
-    throw new DomainError('Flow is no longer capturing', 409)
+  // Accepts stragglers for a short grace period after Stop: ModCap may still be flushing its queue.
+  const flow = assertWritable(flowId)
 
   const rows = events.map((event, i) => {
     const payload = { ...event }
@@ -301,6 +297,70 @@ export function appendEvents(flowId: string, fromSeq: number, events: CaptureEve
     tx.update(flows).set({ eventCount: total }).where(eq(flows.id, flowId)).run()
   })
   bus.publish({ type: 'flow.events', projectId: flow.projectId, flowId, count: rows.length })
+}
+
+/* ------------------------------ narration ---------------------------- */
+
+const MAX_TEST_CLIP_MS = 20_000
+
+/**
+ * Store one clip of narration and transcribe it. ModCap puts the returned audio and
+ * transcript events on the flow's timeline itself, so its sequence numbers stay its own.
+ */
+export async function addAudio(flowId: string, clip: ExtAudioRequest): Promise<ExtAudioResponse> {
+  assertWritable(flowId)
+  const buf = Buffer.from(clip.wav, 'base64')
+  let pcm: Float32Array
+  try {
+    pcm = decodeWav(buf).pcm
+  } catch (err) {
+    throw new DomainError(err instanceof Error ? err.message : 'Bad audio')
+  }
+  const blobId = storeBlob(flowId, 'audio/wav', buf)
+  try {
+    const segments = await transcribe(pcm)
+    if (!segments) return { blobId, segments: [], transcription: 'off' }
+    return {
+      blobId,
+      transcription: 'ok',
+      segments: segments.map((seg) => ({
+        t: clip.t + seg.start,
+        tEnd: clip.t + seg.end,
+        text: seg.text,
+      })),
+    }
+  } catch (err) {
+    console.warn('[modfactory] transcription failed:', err)
+    return { blobId, segments: [], transcription: 'failed' }
+  }
+}
+
+/** Microphone test from ModCap's setup page: transcribe, store nothing. */
+export async function transcribeTest(wav: string) {
+  let pcm: Float32Array
+  try {
+    pcm = decodeWav(Buffer.from(wav, 'base64')).pcm
+  } catch (err) {
+    throw new DomainError(err instanceof Error ? err.message : 'Bad audio')
+  }
+  if (pcm.length > (MAX_TEST_CLIP_MS / 1000) * SAMPLE_RATE)
+    throw new DomainError('Test clip too long')
+  const segments = await transcribe(pcm)
+  return segments
+    ? { transcription: 'ok' as const, text: segments.map((s) => s.text).join(' ') }
+    : { transcription: 'off' as const, text: '' }
+}
+
+function assertWritable(flowId: string) {
+  const flow = db.select().from(flows).where(eq(flows.id, flowId)).get()
+  if (!flow) throw new DomainError(`Flow ${flowId} not found`, 404)
+  const inGrace =
+    flow.status === 'unprocessed' &&
+    !!flow.endedAt &&
+    Date.now() - Date.parse(flow.endedAt) < LATE_EVENT_GRACE_MS
+  if (flow.status !== 'capturing' && !inGrace)
+    throw new DomainError('Flow is no longer capturing', 409)
+  return flow
 }
 
 export function stopFlow(flowId: string, endedAt?: string) {
@@ -453,7 +513,10 @@ function storeDataUrl(flowId: string, dataUrl: string): string {
   const match = /^data:([\w/+.-]+);base64,(.*)$/s.exec(dataUrl)
   if (!match) throw new DomainError('Invalid data URL')
   const [, mime = 'application/octet-stream', b64 = ''] = match
-  const buf = Buffer.from(b64, 'base64')
+  return storeBlob(flowId, mime, Buffer.from(b64, 'base64'))
+}
+
+function storeBlob(flowId: string, mime: string, buf: Buffer): string {
   const id = newId('blb')
   const ext = mime.split('/')[1]?.replace(/[^a-z0-9]/g, '') || 'bin'
   const rel = path.join(flowId, `${id}.${ext}`)
