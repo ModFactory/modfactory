@@ -124,6 +124,35 @@ export function findParticipantByCode(code: string) {
   return db.select().from(participants).where(eq(participants.code, code.trim())).get()
 }
 
+/* ----------------------------- onboarding --------------------------- */
+
+/** What the setup wizard needs to pick up where the admin left off. */
+export function onboardingState() {
+  const project =
+    db
+      .select({ id: projects.id, name: projects.name, targetUrl: projects.targetUrl })
+      .from(projects)
+      .orderBy(asc(projects.createdAt))
+      .limit(1)
+      .get() ?? null
+  const participant = project ? (listParticipants(project.id)[0] ?? null) : null
+  const latestFlow = participant
+    ? (db
+        .select({
+          id: flows.id,
+          status: flows.status,
+          eventCount: flows.eventCount,
+          startedAt: flows.startedAt,
+        })
+        .from(flows)
+        .where(eq(flows.participantId, participant.id))
+        .orderBy(desc(flows.startedAt))
+        .limit(1)
+        .get() ?? null)
+    : null
+  return { project, participant, latestFlow }
+}
+
 /* ------------------------------- flows ------------------------------ */
 
 export function listFlows(

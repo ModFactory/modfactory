@@ -105,6 +105,10 @@ button.stop {
   border-radius: 12px;
   padding: 12px;
 }
+.card.done {
+  margin-top: 14px;
+  border-color: color-mix(in srgb, var(--ok) 45%, var(--line));
+}
 .muted {
   color: var(--muted);
 }

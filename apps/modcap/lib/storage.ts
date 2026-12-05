@@ -17,6 +17,15 @@ export interface FlowState {
   tabIds: number[]
 }
 
+/** The most recent finished flow, so the popup can offer "View in ModFactory". */
+export interface LastFlow {
+  id: string
+  serverUrl: string
+  eventCount: number
+  endedAt: number
+}
+
+const LAST_FLOW_KEY = 'lastFlow'
 const LINK_KEY = 'link'
 const FLOW_KEY = 'flow'
 const QUEUE_KEY = 'queue'
@@ -64,3 +73,13 @@ export async function saveQueue<T>(queue: T[]): Promise<void> {
     await browser.storage.session.set({ [QUEUE_KEY]: slim }).catch(() => {})
   }
 }
+
+export async function getLastFlow(): Promise<LastFlow | null> {
+  const { [LAST_FLOW_KEY]: last } = await browser.storage.local.get(LAST_FLOW_KEY)
+  return (last as LastFlow | undefined) ?? null
+}
+
+export const setLastFlow = (last: LastFlow | null) =>
+  last
+    ? browser.storage.local.set({ [LAST_FLOW_KEY]: last })
+    : browser.storage.local.remove(LAST_FLOW_KEY)

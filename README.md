@@ -23,7 +23,7 @@ npm install
 npm start
 ```
 
-This opens the console at <http://localhost:6633>. Make yourself the admin, create a project, add a participant, and you're capturing.
+This opens <http://localhost:6633>, where a setup wizard walks you through it: create your admin account, name your first project, add yourself as a participant, install **ModCap** (the server hands you the extension and checks it's installed), connect it with one click, and record your first flow.
 
 Requires Node 22+ (`.nvmrc` pins 24).
 

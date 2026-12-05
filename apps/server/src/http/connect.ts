@@ -10,6 +10,7 @@ import { Hono } from 'hono'
 import { html, raw } from 'hono/html'
 import { config } from '../config.ts'
 import * as domain from '../domain.ts'
+import { findModcapBuild } from '../lib/modcap.ts'
 
 /** ModCap "MC" mark, inlined so the page has no asset dependencies. Source: brand/modcap-mark.svg */
 const MODCAP_MARK = `<svg class="mark" viewBox="0 0 690 405" fill="currentColor" aria-hidden="true"><g transform="translate(0.000000,405.000000) scale(0.100000,-0.100000)"><path d="M0 2025 l0 -2025 625 0 625 0 2 1141 3 1140 781 -803 c430 -442 810 -831 845 -866 80 -79 176 -144 265 -179 96 -37 219 -38 315 -2 120 46 193 105 460 374 140 141 255 260 257 265 2 5 -656 677 -1463 1494 l-1466 1486 -625 0 -624 0 0 -2025z M2850 3386 l0 -624 743 -733 c408 -403 1003 -992 1322 -1309 319 -317 612 -607 651 -643 l71 -67 631 0 632 0 0 565 0 565 -311 0 -310 0 -522 508 c-287 279 -661 643 -830 807 l-308 300 1140 3 1141 2 0 625 0 625 -2025 0 -2025 0 0 -624z"/></g></svg>`
@@ -31,6 +32,7 @@ connect.get('/', (c) => {
     }),
   }
   const installUrl = config.modcapInstallUrl
+  const build = installUrl ? null : findModcapBuild()
 
   return c.html(html`<!doctype html>
 <html lang="en">
@@ -52,6 +54,7 @@ connect.get('/', (c) => {
     .ok .dot { background: #22c55e; } .bad .dot { background: #ef4444; }
     button, .btn { font: inherit; padding: .7rem 1.2rem; border-radius: 10px; border: 0; background: var(--accent); color: white; cursor: pointer; text-decoration: none; display: inline-block; }
     button[disabled] { opacity: .5; cursor: default; } code { font-size: .9em; }
+    .steps { padding-left: 1.2rem; line-height: 1.7; } .steps li { margin: .25rem 0; }
     [hidden] { display: none !important; }
   </style>
 </head>
@@ -69,7 +72,20 @@ connect.get('/', (c) => {
   <button id="connect" hidden ${participant ? '' : 'disabled'}>Connect</button>
   <div id="install" hidden>
     <p>ModCap is not installed, or it is disabled. Install it, or turn it on in <code>chrome://extensions</code>, then reload this page.</p>
-    ${installUrl ? html`<a class="btn" href="${installUrl}" target="_blank" rel="noopener">Install ModCap</a>` : html`<p class="muted">Developer build: run <code>npm run build:modcap</code> and load <code>apps/modcap/.output/chrome-mv3</code> unpacked.</p>`}
+    ${
+      installUrl
+        ? html`<a class="btn" href="${installUrl}" target="_blank" rel="noopener">Install ModCap</a>`
+        : build?.zipPath
+          ? html`<a class="btn" href="/downloads/modcap.zip" download>Download ModCap ${build.version}</a>
+              <ol class="steps">
+                <li>Open the downloaded zip so it unpacks into a folder.</li>
+                <li>Open <code>chrome://extensions</code> in a new tab.</li>
+                <li>Turn on <strong>Developer mode</strong>, top right.</li>
+                <li>Click <strong>Load unpacked</strong> and choose the unpacked folder.</li>
+              </ol>
+              <p class="muted">This page notices when ModCap is installed.</p>`
+          : html`<p class="muted">ModCap isn't built on this server. Run <code>npm run build:modcap</code>.</p>`
+    }
   </div>
   <p id="result" hidden></p>
 </main>
@@ -98,7 +114,8 @@ connect.get('/', (c) => {
 
   const ping = () => window.postMessage({ source: 'modfactory-page', type: MSG.ping }, location.origin);
   ping();
-  setTimeout(ping, 300);
+  // Keep asking: ModCap injects itself into open tabs when it's installed.
+  setInterval(() => { if (!detected) ping(); }, 1000);
   setTimeout(() => {
     if (detected) return;
     $('status').className = 'status bad';

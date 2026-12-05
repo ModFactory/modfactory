@@ -4,14 +4,17 @@ import { Shell } from './components/Shell.tsx'
 import { Spinner } from './components/ui.tsx'
 import { ApiError, api, type Info, type User } from './lib/api.ts'
 import { SessionContext } from './lib/session.ts'
-import { Login, Setup } from './pages/Auth.tsx'
+import { Login } from './pages/Auth.tsx'
 import { ConnectAi } from './pages/ConnectAi.tsx'
 import { FlowPage } from './pages/Flow.tsx'
 import { NotFound } from './pages/NotFound.tsx'
 import { ProjectPage } from './pages/Project.tsx'
 import { ProjectsPage } from './pages/Projects.tsx'
+import { AdminStep, WelcomePage } from './pages/Welcome.tsx'
 
 const router = createBrowserRouter([
+  // The setup wizard is full-screen, outside the app shell.
+  { path: 'welcome', element: <WelcomePage /> },
   {
     element: <Shell />,
     children: [
@@ -24,7 +27,7 @@ const router = createBrowserRouter([
   },
 ])
 
-/** Boot gate: first-run setup → sign in → app. */
+/** Boot gate: first-run admin setup → sign in → app (or the rest of the setup wizard). */
 export function App() {
   const setup = useQuery({
     queryKey: ['setup'],
@@ -57,7 +60,7 @@ export function App() {
       </div>
     )
   }
-  if (setup.data.needsSetup) return <Setup isLocal={setup.data.isLocal} />
+  if (setup.data.needsSetup) return <AdminStep isLocal={setup.data.isLocal} />
   if (me.isPending) return <Spinner />
   if (!me.data) return <Login />
 

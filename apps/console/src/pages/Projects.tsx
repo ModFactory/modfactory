@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowUpRight, FolderKanban, Plus } from 'lucide-react'
 import { useState } from 'react'
-import { Link, useNavigate } from 'react-router'
+import { Link, Navigate, useNavigate } from 'react-router'
 import {
   Button,
   Card,
@@ -14,6 +14,7 @@ import {
 } from '../components/ui.tsx'
 import { api, type Project } from '../lib/api.ts'
 import { timeAgo } from '../lib/format.ts'
+import { WELCOME_SKIPPED_KEY } from './Welcome.tsx'
 
 export function ProjectsPage() {
   const [creating, setCreating] = useState(false)
@@ -21,6 +22,11 @@ export function ProjectsPage() {
     queryKey: ['projects'],
     queryFn: () => api.get<{ projects: Project[] }>('/projects').then((r) => r.projects),
   })
+
+  // A brand-new server goes straight into the setup wizard, unless the admin skipped it.
+  if (projects.data?.length === 0 && !localStorage.getItem(WELCOME_SKIPPED_KEY)) {
+    return <Navigate to="/welcome" replace />
+  }
 
   return (
     <>

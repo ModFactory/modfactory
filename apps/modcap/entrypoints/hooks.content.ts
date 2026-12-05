@@ -21,6 +21,11 @@ export default defineContentScript({
   runAt: 'document_start',
   world: 'MAIN',
   main() {
+    // May be injected again (on install or Start flow); patching fetch twice would double-record.
+    const flagged = window as unknown as { __modcapHooks?: boolean }
+    if (flagged.__modcapHooks) return
+    flagged.__modcapHooks = true
+
     let mode: 'unknown' | 'on' | 'off' = 'unknown'
     let buffer: TabEvent[] = []
     const bufferUntil = Date.now() + 15_000
@@ -285,8 +290,14 @@ export default defineContentScript({
 
     /* ---------------------------- navigation ---------------------------- */
 
-    const nav = (kind: 'pushState' | 'replaceState' | 'popstate' | 'hashchange') =>
-      emit({ type: 'navigation', kind, url: location.href, title: document.title, ts: Date.now() })
+    // A hash link fires both popstate and hashchange for the same URL: record it once.
+    let lastNav = { url: '', ts: 0 }
+    const nav = (kind: 'pushState' | 'replaceState' | 'popstate' | 'hashchange') => {
+      const ts = Date.now()
+      if (location.href === lastNav.url && ts - lastNav.ts < 100) return
+      lastNav = { url: location.href, ts }
+      emit({ type: 'navigation', kind, url: location.href, title: document.title, ts })
+    }
 
     for (const fn of ['pushState', 'replaceState'] as const) {
       const orig = history[fn]

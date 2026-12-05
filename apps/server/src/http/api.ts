@@ -12,6 +12,7 @@ import * as domain from '../domain.ts'
 import { bus } from '../lib/bus.ts'
 import { hashPassword, hashToken, verifyPassword } from '../lib/crypto.ts'
 import { newId, newSecret } from '../lib/ids.ts'
+import { findModcapBuild } from '../lib/modcap.ts'
 import { VERSION } from '../version.ts'
 import {
   type Env,
@@ -33,15 +34,22 @@ export const api = new Hono<Env>()
 
 /* ------------------------- public: info, setup ----------------------- */
 
-api.get('/info', (c) =>
-  c.json({
+api.get('/info', (c) => {
+  const build = findModcapBuild()
+  return c.json({
     name: 'ModFactory',
     version: VERSION,
     publicUrl: config.publicUrl,
     mcpUrl: `${config.publicUrl}${MCP_PATH}`,
     modcapInstallUrl: config.modcapInstallUrl || null,
-  }),
-)
+    modcap: {
+      /** Version of the ModCap build bundled with this server, if built. */
+      version: build?.version ?? null,
+      downloadUrl: build?.zipPath ? '/downloads/modcap.zip' : null,
+      storeUrl: config.modcapInstallUrl || null,
+    },
+  })
+})
 
 /**
  * First run: no users yet. Only a request from this machine may claim ownership,
@@ -110,6 +118,7 @@ api.use('/blobs/*', requireUser)
 api.use('/tokens/*', requireUser)
 api.use('/tokens', requireUser)
 api.use('/stream', requireUser)
+api.use('/onboarding', requireUser)
 
 api.get('/projects', (c) => c.json({ projects: domain.listProjects() }))
 
@@ -232,6 +241,11 @@ api.get('/blobs/:id', (c) => {
     'cache-control': 'private, max-age=31536000, immutable',
   })
 })
+
+/* ------------------------------ onboarding --------------------------- */
+
+/** State the setup wizard resumes from: the first project, its first participant, their latest flow. */
+api.get('/onboarding', (c) => c.json(domain.onboardingState()))
 
 /* ----------------------- MCP personal access tokens ------------------ */
 

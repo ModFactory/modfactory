@@ -18,6 +18,7 @@ const fmt = (ms: number) => {
 }
 
 let busy = false
+let lastFlowUrl: string | null = null
 
 function render(state: PublicState) {
   $('version').textContent = `v${state.version}`
@@ -37,11 +38,17 @@ function render(state: PublicState) {
   $('server-label').textContent = state.serverUrl
 
   const flow = state.flow
+  const last = !flow ? state.lastFlow : null
+  $('last-flow').hidden = !last
+  if (last) {
+    $('last-count').textContent = `${last.eventCount} events`
+    lastFlowUrl = last.url
+  }
   $('rec').hidden = !flow
   $('flow-stats').hidden = !flow
   const btn = $<HTMLButtonElement>('flow-btn')
-  btn.textContent = flow ? 'Stop flow' : 'Start flow'
-  btn.className = flow ? 'stop' : ''
+  btn.textContent = flow ? 'Stop flow' : last ? 'Start another flow' : 'Start flow'
+  btn.className = flow ? 'stop' : last ? 'secondary' : ''
   btn.disabled = busy
   if (flow) {
     $('timer').textContent = fmt(Date.now() - flow.startedAt)
@@ -78,6 +85,12 @@ $('flow-btn').addEventListener('click', async () => {
   busy = false
   showError('flow-error', res.ok ? null : res.error)
   await refresh()
+})
+
+$('view-flow').addEventListener('click', async () => {
+  if (!lastFlowUrl) return
+  await browser.tabs.create({ url: lastFlowUrl })
+  window.close()
 })
 
 $('unlink').addEventListener('click', async () => {

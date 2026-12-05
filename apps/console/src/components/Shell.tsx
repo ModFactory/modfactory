@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { Bot, FolderKanban, LogOut } from 'lucide-react'
+import { Bot, FolderKanban, LogOut, Sparkles } from 'lucide-react'
 import { NavLink, Outlet, useLocation } from 'react-router'
 import { api } from '../lib/api.ts'
 import { useLiveUpdates } from '../lib/live.ts'
@@ -19,6 +19,12 @@ const nav = [
     label: 'Connect your AI',
     icon: Bot,
     match: (p: string) => p.startsWith('/connect-ai'),
+  },
+  {
+    to: '/welcome',
+    label: 'Setup guide',
+    icon: Sparkles,
+    match: () => false,
   },
 ]
 

@@ -41,6 +41,12 @@ export interface Info {
   publicUrl: string
   mcpUrl: string
   modcapInstallUrl: string | null
+  modcap: {
+    /** Version of the ModCap build this server ships, if built. */
+    version: string | null
+    downloadUrl: string | null
+    storeUrl: string | null
+  }
 }
 
 export interface User {

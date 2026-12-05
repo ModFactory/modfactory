@@ -12,11 +12,13 @@ import type {
 import {
   type FlowState,
   getFlow,
+  getLastFlow,
   getLink,
   type LinkState,
   loadQueue,
   saveQueue,
   setFlow,
+  setLastFlow,
   setLink,
 } from '@/lib/storage'
 
@@ -60,7 +62,7 @@ export default defineBackground(() => {
 
   async function publicState(): Promise<PublicState> {
     await queueLoaded
-    const [link, flow] = await Promise.all([getLink(), getFlow()])
+    const [link, flow, last] = await Promise.all([getLink(), getFlow(), getLastFlow()])
     return {
       version: browser.runtime.getManifest().version,
       serverUrl: link.serverUrl,
@@ -73,6 +75,14 @@ export default defineBackground(() => {
             startedAt: flow.startedAt,
             eventCount: flow.nextSeq,
             pending: queue.length,
+          }
+        : null,
+      lastFlow: last
+        ? {
+            id: last.id,
+            url: `${last.serverUrl}/flows/${last.id}`,
+            eventCount: last.eventCount,
+            endedAt: last.endedAt,
           }
         : null,
       lastError,
@@ -158,6 +168,7 @@ export default defineBackground(() => {
       queue = []
       await saveQueue(queue)
       await setFlow({ id: flowId, startedAt, nextSeq: 0, tabIds: [tab.id] })
+      await setLastFlow(null)
       lastError = null
       await setBadge(true)
       await enqueue(tab.id, [
@@ -202,6 +213,12 @@ export default defineBackground(() => {
         await api.stopFlow(link.serverUrl, link.token, flow.id, {
           endedAt: new Date().toISOString(),
           totalEvents: total,
+        })
+        await setLastFlow({
+          id: flow.id,
+          serverUrl: link.serverUrl,
+          eventCount: total,
+          endedAt: Date.now(),
         })
       } catch (err) {
         lastError = err instanceof Error ? err.message : String(err)
@@ -419,6 +436,9 @@ export default defineBackground(() => {
         return link(msg.serverUrl, msg.code)
       case 'unlink':
         return unlink()
+      case 'dismissLastFlow':
+        await setLastFlow(null)
+        return { ok: true }
       case 'startFlow':
         return startFlow()
       case 'stopFlow':
@@ -453,6 +473,13 @@ export default defineBackground(() => {
       sendResponse({ ok: false, error: err instanceof Error ? err.message : String(err) }),
     )
     return true
+  })
+
+  // Content scripts only load into tabs opened after install. Inject them into the tabs
+  // already open, so a ModFactory setup page detects ModCap without a reload.
+  browser.runtime.onInstalled.addListener(async () => {
+    const tabs = await browser.tabs.query({ url: ['http://*/*', 'https://*/*'] })
+    await Promise.all(tabs.map((t) => (t.id ? ensureContentScripts(t.id) : undefined)))
   })
 
   // Service worker woke up mid-flow: restore badge and send anything left over.

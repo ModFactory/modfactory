@@ -16,6 +16,8 @@ export interface PublicState {
   participant: ExtLinkResponse['participant'] | null
   project: ExtLinkResponse['project'] | null
   flow: { id: string; startedAt: number; eventCount: number; pending: number } | null
+  /** Last finished flow, with its console URL. Cleared when the next flow starts. */
+  lastFlow: { id: string; url: string; eventCount: number; endedAt: number } | null
   lastError: string | null
 }
 
@@ -23,6 +25,7 @@ export type BgRequest =
   | { type: 'getState' }
   | { type: 'link'; serverUrl: string; code: string }
   | { type: 'unlink' }
+  | { type: 'dismissLastFlow' }
   | { type: 'startFlow' }
   | { type: 'stopFlow' }
   /** content script -> bg: is this tab being captured? */

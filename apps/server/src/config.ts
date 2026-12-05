@@ -15,6 +15,8 @@ export const config = {
   publicUrl: (process.env.MODFACTORY_PUBLIC_URL ?? `http://localhost:${port}`).replace(/\/$/, ''),
   /** Where the built console lives. Set by the build; overridable for custom layouts. */
   consoleDir: process.env.MODFACTORY_CONSOLE_DIR,
+  /** Where the built ModCap extension lives (contains chrome-mv3/ and the zip). */
+  modcapDir: process.env.MODFACTORY_MODCAP_DIR,
   /** Chrome Web Store (or other) install URL for ModCap. Empty until it is published. */
   modcapInstallUrl: process.env.MODFACTORY_MODCAP_INSTALL_URL ?? '',
   openBrowser: process.env.MODFACTORY_OPEN !== '0' && process.env.NODE_ENV !== 'development',

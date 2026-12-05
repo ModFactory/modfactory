@@ -36,6 +36,14 @@
           <div class="timer" id="timer">00:00</div>
           <div class="muted small" style="text-align: center" id="events"></div>
         </div>
+        <div id="last-flow" class="card done" hidden>
+          <div class="row">
+            <strong>Flow captured</strong>
+            <span class="muted small" id="last-count"></span>
+          </div>
+          <p class="muted small" style="margin: 4px 0 0">It's on the ModFactory server, ready for your AI to process.</p>
+          <button id="view-flow" type="button">View in ModFactory</button>
+        </div>
         <button id="flow-btn" type="button">Start flow</button>
         <p class="muted small" id="voice-note">Voice narration isn't wired up yet. Clicks, inputs, pages, network calls and screenshots are captured.</p>
         <p class="error" id="flow-error" hidden></p>

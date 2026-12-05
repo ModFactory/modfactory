@@ -20,6 +20,7 @@ export function useLiveUpdates() {
     const es = new EventSource('/api/stream')
     const onEvent = (e: MessageEvent<string>) => {
       const event = JSON.parse(e.data) as LiveEvent
+      qc.invalidateQueries({ queryKey: ['onboarding'] })
       qc.invalidateQueries({ queryKey: ['projects'] })
       qc.invalidateQueries({ queryKey: ['project', event.projectId] })
       if ('flowId' in event) {

@@ -7,6 +7,7 @@ import { HTTPException } from 'hono/http-exception'
 import { logger } from 'hono/logger'
 import { config } from '../config.ts'
 import { DomainError } from '../domain.ts'
+import { findModcapBuild } from '../lib/modcap.ts'
 import { mcp } from '../mcp/route.ts'
 import { api } from './api.ts'
 import { connect } from './connect.ts'
@@ -39,6 +40,18 @@ export function createApp() {
   app.route('/api', api)
   app.route('/mcp', mcp)
   app.route('/connect', connect)
+
+  // The ModCap build bundled with this server, for installs before it's on the Chrome Web Store.
+  app.get('/downloads/modcap.zip', (c) => {
+    const build = findModcapBuild()
+    if (!build?.zipPath)
+      return c.text('ModCap has not been built. Run `npm run build:modcap`.', 404)
+    return c.body(fs.readFileSync(build.zipPath), 200, {
+      'content-type': 'application/zip',
+      'content-disposition': `attachment; filename="modcap-${build.version}.zip"`,
+      'cache-control': 'no-store',
+    })
+  })
 
   // The admin console (React SPA). In dev, Vite serves it on :5173 and proxies here.
   const dir = consoleDir()
