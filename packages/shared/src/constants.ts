@@ -1,6 +1,7 @@
 /**
  * Default port. 6633 spells "MODF" on a phone keypad.
- * Override with MODFACTORY_PORT.
+ * Override with MODFACTORY_PORT. If you pick another, check Chrome's blocked-port
+ * list first (e.g. 6665-6669 and 6697 fail with ERR_UNSAFE_PORT).
  */
 export const DEFAULT_PORT = 6633
 

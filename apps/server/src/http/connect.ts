@@ -11,6 +11,9 @@ import { html, raw } from 'hono/html'
 import { config } from '../config.ts'
 import * as domain from '../domain.ts'
 
+/** ModCap "MC" mark, inlined so the page has no asset dependencies. Source: brand/modcap-mark.svg */
+const MODCAP_MARK = `<svg class="mark" viewBox="0 0 690 405" fill="currentColor" aria-hidden="true"><g transform="translate(0.000000,405.000000) scale(0.100000,-0.100000)"><path d="M0 2025 l0 -2025 625 0 625 0 2 1141 3 1140 781 -803 c430 -442 810 -831 845 -866 80 -79 176 -144 265 -179 96 -37 219 -38 315 -2 120 46 193 105 460 374 140 141 255 260 257 265 2 5 -656 677 -1463 1494 l-1466 1486 -625 0 -624 0 0 -2025z M2850 3386 l0 -624 743 -733 c408 -403 1003 -992 1322 -1309 319 -317 612 -607 651 -643 l71 -67 631 0 632 0 0 565 0 565 -311 0 -310 0 -522 508 c-287 279 -661 643 -830 807 l-308 300 1140 3 1141 2 0 625 0 625 -2025 0 -2025 0 0 -624z"/></g></svg>`
+
 export const connect = new Hono()
 
 connect.get('/', (c) => {
@@ -36,10 +39,12 @@ connect.get('/', (c) => {
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="${CONNECT_META_NAME}" content="${JSON.stringify(cfg)}" />
   <title>Connect ModCap · ModFactory</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <style>
     :root { color-scheme: light dark; --accent: #7c5cff; font-family: ui-sans-serif, system-ui, sans-serif; }
     body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: Canvas; }
     main { max-width: 440px; padding: 2.5rem; border: 1px solid color-mix(in srgb, CanvasText 15%, transparent); border-radius: 16px; }
+    .mark { display: block; height: 2rem; width: auto; margin-bottom: 1.25rem; }
     h1 { margin: 0 0 .25rem; font-size: 1.4rem; } .muted { opacity: .7; }
     .who { margin: 1.25rem 0; padding: 1rem; border-radius: 12px; background: color-mix(in srgb, var(--accent) 12%, transparent); }
     .status { display: flex; gap: .5rem; align-items: center; margin: 1rem 0; }
@@ -52,6 +57,7 @@ connect.get('/', (c) => {
 </head>
 <body>
 <main>
+  ${raw(MODCAP_MARK)}
   <h1>Connect ModCap</h1>
   <p class="muted">Link this browser to ModFactory at <code>${config.publicUrl}</code></p>
   ${
