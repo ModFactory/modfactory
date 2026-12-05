@@ -17,7 +17,8 @@ export const AI_CLIENTS: AiClient[] = [
     restart: 'Start a new Claude Code session (run claude), then ask:',
     note: 'Run in your terminal. Add --scope project to share the server (not the token) with your repo.',
     snippet: (url, token) =>
-      `claude mcp add --transport http modfactory ${url} \\\n  --header "Authorization: Bearer ${token}"`,
+      // Remove first, so re-running after a reset or a new token just works.
+      `claude mcp remove modfactory 2>/dev/null\nclaude mcp add --transport http modfactory ${url} \\\n  --header "Authorization: Bearer ${token}"`,
   },
   {
     id: 'json',
