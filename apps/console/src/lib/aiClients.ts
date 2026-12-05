@@ -27,9 +27,10 @@ export const AI_CLIENTS: AiClient[] = [
     snippet: (url, token, launch) =>
       [
         // Remove any earlier entry first, so re-running after a reset or a new token just works.
-        'claude mcp remove --scope local modfactory 2>/dev/null; claude mcp remove --scope user modfactory 2>/dev/null',
+        'claude mcp remove -s local modfactory 2>/dev/null',
+        'claude mcp remove -s user modfactory 2>/dev/null',
         // User scope: local (the default) only applies in the folder where you ran it.
-        `claude mcp add --scope user --transport http modfactory ${url} \\\n  --header "Authorization: Bearer ${token}"`,
+        `claude mcp add -s user -t http modfactory ${url} -H "Authorization: Bearer ${token}"`,
         ...(launch ? [`claude "${launch}"`] : []),
       ].join('\n'),
   },

@@ -641,6 +641,8 @@ function useTick(ms = 10_000) {
 }
 
 const HELLO_PROMPT = 'Say hello to ModFactory'
+/** The AI client the developer picked, so the instructions stay on it. */
+const AI_CLIENT_KEY = 'modfactory.welcome.aiClient'
 
 function AiStep({
   ai,
@@ -677,7 +679,13 @@ function AiStep({
 /** Client picker, setup command with a token baked in, the first prompt, and live presence. */
 function AiConnectPanel({ ai }: { ai: Onboarding['ai'] }) {
   const { info, user } = useSession()
-  const [clientId, setClientId] = useState(AI_CLIENTS[0]?.id)
+  const [clientId, setClientIdState] = useState(
+    () => localStorage.getItem(AI_CLIENT_KEY) ?? AI_CLIENTS[0]?.id,
+  )
+  const setClientId = (id: string) => {
+    localStorage.setItem(AI_CLIENT_KEY, id)
+    setClientIdState(id)
+  }
   const client = AI_CLIENTS.find((c) => c.id === clientId) ?? AI_CLIENTS[0]
   const token = useQuery({
     queryKey: ['wizard-token', user.id],
@@ -688,20 +696,29 @@ function AiConnectPanel({ ai }: { ai: Onboarding['ai'] }) {
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap gap-1 rounded-lg border border-line bg-panel p-1">
-        {AI_CLIENTS.map((c) => (
-          <button
-            key={c.id}
-            type="button"
-            onClick={() => setClientId(c.id)}
-            className={cx(
-              'flex-1 rounded-md px-2.5 py-1.5 text-xs font-medium whitespace-nowrap transition',
-              c.id === clientId ? 'bg-panel-2 text-fg shadow' : 'text-muted hover:text-fg',
-            )}
-          >
-            {c.label.replace(' / JSON', '').replace(' / Copilot', '')}
-          </button>
-        ))}
+      <div className="space-y-2">
+        <div className="text-sm font-medium">Which AI do you use?</div>
+        <div
+          role="tablist"
+          aria-label="Your AI"
+          className="flex flex-wrap gap-1 rounded-lg border border-line bg-panel p-1"
+        >
+          {AI_CLIENTS.map((c) => (
+            <button
+              key={c.id}
+              type="button"
+              role="tab"
+              aria-selected={c.id === clientId}
+              onClick={() => setClientId(c.id)}
+              className={cx(
+                'flex-1 rounded-md px-2.5 py-1.5 text-xs font-medium whitespace-nowrap transition',
+                c.id === clientId ? 'bg-panel-2 text-fg shadow' : 'text-muted hover:text-fg',
+              )}
+            >
+              {c.label.replace(' / JSON', '').replace(' / Copilot', '')}
+            </button>
+          ))}
+        </div>
       </div>
 
       {client && (
