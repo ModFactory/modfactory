@@ -12,8 +12,8 @@ import { config } from '../config.ts'
 import * as domain from '../domain.ts'
 import { findModcapBuild } from '../lib/modcap.ts'
 
-/** ModCap "MC" mark, inlined so the page has no asset dependencies. Source: brand/modcap-mark.svg */
-const MODCAP_MARK = `<svg class="mark" viewBox="0 0 690 405" fill="currentColor" aria-hidden="true"><g transform="translate(0.000000,405.000000) scale(0.100000,-0.100000)"><path d="M0 2025 l0 -2025 625 0 625 0 2 1141 3 1140 781 -803 c430 -442 810 -831 845 -866 80 -79 176 -144 265 -179 96 -37 219 -38 315 -2 120 46 193 105 460 374 140 141 255 260 257 265 2 5 -656 677 -1463 1494 l-1466 1486 -625 0 -624 0 0 -2025z M2850 3386 l0 -624 743 -733 c408 -403 1003 -992 1322 -1309 319 -317 612 -607 651 -643 l71 -67 631 0 632 0 0 565 0 565 -311 0 -310 0 -522 508 c-287 279 -661 643 -830 807 l-308 300 1140 3 1141 2 0 625 0 625 -2025 0 -2025 0 0 -624z"/></g></svg>`
+/** ModCap icon, inlined so the page has no asset dependencies. Source: brand/modcap-icon.svg */
+const MODCAP_MARK = `<svg class="mark" viewBox="0 0 96.06 96.06" aria-hidden="true"><rect width="96.06" height="96.06" rx="18.2"/><g fill="#d7eff8"><rect y="28.22" width="20.58" height="39.3"/><path d="M51.45 23.54L72.27 44.37C74.26 46.35 74.26 49.57 72.27 51.55L51.45 72.38C49.46 74.37 46.24 74.37 44.26 72.38L23.43 51.55C21.45 49.57 21.45 46.35 23.43 44.37L44.26 23.54C46.24 21.56 49.46 21.56 51.45 23.54Z"/><path d="M96.06 26.8A21.25 21.07 0 1 0 96.06 68.94Z"/></g></svg>`
 
 export const connect = new Hono()
 
@@ -46,7 +46,7 @@ connect.get('/', (c) => {
     :root { color-scheme: light dark; --accent: #7c5cff; font-family: ui-sans-serif, system-ui, sans-serif; }
     body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: Canvas; }
     main { max-width: 440px; padding: 2.5rem; border: 1px solid color-mix(in srgb, CanvasText 15%, transparent); border-radius: 16px; }
-    .mark { display: block; height: 2rem; width: auto; margin-bottom: 1.25rem; }
+    .mark { display: block; width: 2.5rem; height: 2.5rem; margin-bottom: 1.25rem; }
     h1 { margin: 0 0 .25rem; font-size: 1.4rem; } .muted { opacity: .7; }
     .who { margin: 1.25rem 0; padding: 1rem; border-radius: 12px; background: color-mix(in srgb, var(--accent) 12%, transparent); }
     .status { display: flex; gap: .5rem; align-items: center; margin: 1rem 0; }
