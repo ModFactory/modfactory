@@ -3,6 +3,9 @@ import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
 import {
   ArtifactData,
   BusinessRuleData,
+  DIAGRAM_TYPES,
+  DiagramElement,
+  DiagramType,
   EventRefs,
   FindingKind,
   FlowStatus,
@@ -14,10 +17,13 @@ import {
 } from '@modfactory/shared'
 import { z } from 'zod'
 import { config } from '../config.ts'
+import * as diagrams from '../diagrams.ts'
 import * as domain from '../domain.ts'
 import type { AuthedUser } from '../http/auth.ts'
 import { VERSION } from '../version.ts'
 import {
+  diagramInstructions,
+  GENERATE_DIAGRAMS_PROMPT,
   PROCESS_FLOW_PROMPT,
   PROCESSING_INSTRUCTIONS,
   SERVER_INSTRUCTIONS,
@@ -50,6 +56,21 @@ const common = {
   body: z.string().optional().describe('Longer explanation in markdown, if useful.'),
   eventRefs: EventRefs,
   model: z.string().describe('Your exact model name, e.g. "Claude Opus 5.5".'),
+}
+
+/** The transcript and the first page of events: what an AI needs to start on a flow. */
+function captureOverview(flowId: string, eventCount: number) {
+  const transcript = domain.getFlowEvents(flowId, { types: ['transcript'], limit: 1000 })
+  const events = domain.getFlowEvents(flowId, { limit: 200 })
+  return {
+    transcript: transcript.map((e) => ({
+      seq: e.seq,
+      t: e.t,
+      text: (e.payload as { text: string }).text,
+    })),
+    events,
+    more: eventCount > events.length ? 'Use get_flow_events with afterSeq to read the rest.' : null,
+  }
 }
 
 /**
@@ -192,7 +213,7 @@ export function createMcpServer(user: AuthedUser, clientName?: string) {
     {
       title: 'List findings',
       description:
-        'List findings (steps, use cases, business rules, pain points, improvements, slow APIs, artifacts) for a project or flow.',
+        'List findings (steps, use cases, business rules, pain points, improvements, slow APIs, artifacts, diagrams) for a project or flow.',
       inputSchema: {
         projectId: z.string().optional(),
         flowId: z.string().optional(),
@@ -215,10 +236,9 @@ export function createMcpServer(user: AuthedUser, clientName?: string) {
     },
     safe(({ flowId }) => {
       const flow = domain.claimFlow(flowId, actor())
-      const transcript = domain.getFlowEvents(flowId, { types: ['transcript'], limit: 1000 })
-      const firstPage = domain.getFlowEvents(flowId, { limit: 200 })
       return json({
         instructions: PROCESSING_INSTRUCTIONS,
+        diagramInstructions: diagramInstructions(),
         flow: {
           id: flow.id,
           project: flow.project,
@@ -229,16 +249,83 @@ export function createMcpServer(user: AuthedUser, clientName?: string) {
           eventCount: flow.eventCount,
           claimExpiresAt: flow.claimExpiresAt,
         },
-        transcript: transcript.map((e) => ({
-          seq: e.seq,
-          t: e.t,
-          text: (e.payload as { text: string }).text,
-        })),
-        events: firstPage,
-        more:
-          flow.eventCount > firstPage.length
-            ? 'Use get_flow_events with afterSeq to read the rest.'
-            : null,
+        ...captureOverview(flowId, flow.eventCount),
+      })
+    }),
+  )
+
+  /* ----------------------------- diagrams --------------------------- */
+
+  server.registerTool(
+    'start_diagrams',
+    {
+      title: 'Start making diagrams for a flow',
+      description:
+        "Get the instructions for drawing a flow's diagrams (user journey, friction flowchart, API sequence), with the transcript, the first page of events, the findings so far and the diagram versions already saved. Use when the user asks to make, remake or regenerate diagrams. Processing a flow with start_processing includes the same instructions.",
+      inputSchema: {
+        flowId: z.string(),
+        diagramTypes: z
+          .array(DiagramType)
+          .optional()
+          .describe('Only these diagrams, e.g. when asked to remake one. Default: all three.'),
+      },
+    },
+    safe(({ flowId, diagramTypes }) => {
+      const flow = domain.getFlow(flowId)
+      if (flow.status === 'capturing')
+        throw new domain.DomainError('Flow is still being captured. Try again when it stops.', 409)
+      const wanted = diagramTypes?.length ? diagramTypes : DiagramType.options
+      const findings = domain
+        .listFindings({ flowId })
+        .filter((f) => f.kind !== 'diagram')
+        .map(({ id, kind, title, data, eventRefs }) => ({ id, kind, title, data, eventRefs }))
+      return json({
+        instructions: diagramInstructions(),
+        make: wanted.map((type) => ({ diagramType: type, label: DIAGRAM_TYPES[type].label })),
+        flow: {
+          id: flow.id,
+          title: flow.title,
+          summary: flow.summary,
+          project: flow.project,
+          participant: flow.participant,
+          status: flow.status,
+          eventCount: flow.eventCount,
+        },
+        existingVersions: diagrams.listDiagramVersions(flowId),
+        findings,
+        ...captureOverview(flowId, flow.eventCount),
+      })
+    }),
+  )
+
+  server.registerTool(
+    'save_diagram',
+    {
+      title: 'Save diagram',
+      description:
+        'Save one Mermaid diagram of a flow as a new version. It is checked first: Mermaid syntax, every element linked to real events, no captured data, readable in light and dark themes. If it returns problems, fix all of them and call it again with the whole corrected diagram.',
+      inputSchema: {
+        flowId: z.string(),
+        diagramType: DiagramType,
+        title: z.string().min(1).max(200).describe('Short title, e.g. "Edit a player\'s team".'),
+        mermaid: z.string().min(1).max(50_000).describe('Mermaid source, without ``` fences.'),
+        elements: z
+          .array(DiagramElement)
+          .min(1)
+          .max(500)
+          .describe('One entry per flowchart node, journey task or sequence message.'),
+        body: z.string().max(2000).optional().describe('One or two sentences on what it shows.'),
+        model: common.model,
+      },
+    },
+    safe(async (input) => {
+      const { id, version } = await diagrams.saveDiagram(input, actor())
+      return json({
+        id,
+        diagramType: input.diagramType,
+        version,
+        saved: `Saved ${DIAGRAM_TYPES[input.diagramType].label} v${version}.`,
+        view: `${config.publicUrl}/flows/${input.flowId}#diagrams`,
       })
     }),
   )
@@ -346,6 +433,21 @@ export function createMcpServer(user: AuthedUser, clientName?: string) {
   )
 
   /* ----------------------------- prompts ---------------------------- */
+
+  server.registerPrompt(
+    'generate_diagrams',
+    {
+      title: 'Make diagrams for a flow',
+      description:
+        "Draw a flow's user journey, friction flowchart and API sequence diagram, and save them to ModFactory.",
+      argsSchema: { flowId: z.string() },
+    },
+    ({ flowId }) => ({
+      messages: [
+        { role: 'user', content: { type: 'text', text: GENERATE_DIAGRAMS_PROMPT(flowId) } },
+      ],
+    }),
+  )
 
   server.registerPrompt(
     'process_flow',

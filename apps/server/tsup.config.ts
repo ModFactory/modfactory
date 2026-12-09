@@ -1,7 +1,8 @@
 import { defineConfig } from 'tsup'
 
 export default defineConfig({
-  entry: ['src/index.ts'],
+  // The Mermaid checker runs in a worker thread, so it is its own entry (see src/lib/mermaid.ts).
+  entry: { index: 'src/index.ts', 'mermaid-worker': 'src/lib/mermaid-worker.ts' },
   format: 'esm',
   target: 'node22',
   platform: 'node',

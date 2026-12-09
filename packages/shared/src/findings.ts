@@ -71,6 +71,43 @@ export const ArtifactData = z.object({
   artifactType: z.enum(['spec', 'mockup', 'diagram', 'other']).default('spec'),
 })
 
+/**
+ * Diagrams: three Mermaid snippets per flow, made by the developer's AI and pasted
+ * into GitHub, Jira, Confluence or Notion. Each save is a new version; old ones stay.
+ */
+export const DIAGRAM_TYPES = {
+  user_journey: { label: 'User journey', keyword: 'journey' },
+  friction_flowchart: { label: 'Friction flowchart', keyword: 'flowchart' },
+  api_sequence: { label: 'API sequence', keyword: 'sequenceDiagram' },
+} as const
+
+export type DiagramType = keyof typeof DIAGRAM_TYPES
+export const DiagramType = z.enum(Object.keys(DIAGRAM_TYPES) as [DiagramType, ...DiagramType[]])
+
+/** Links one element of a diagram to the capture events it came from. */
+export const DiagramElement = z.object({
+  ref: z
+    .string()
+    .min(1)
+    .max(300)
+    .describe(
+      'Which element: the node id for a flowchart node (e.g. "N3"), or the exact text of a journey task or sequence message.',
+    ),
+  eventRefs: z
+    .array(z.number().int().nonnegative())
+    .min(1)
+    .describe('Seq numbers of the capture events this element came from.'),
+})
+export type DiagramElement = z.infer<typeof DiagramElement>
+
+export const DiagramData = z.object({
+  diagramType: DiagramType,
+  mermaid: z.string().min(1).max(50_000).describe('Mermaid source, without ``` fences.'),
+  elements: z.array(DiagramElement).min(1).max(500),
+  /** Set by the server: 1 for the first diagram of this type on this flow, then 2, 3... */
+  version: z.number().int().positive().default(1),
+})
+
 export const FINDING_KINDS = {
   step: StepData,
   use_case: UseCaseData,
@@ -79,6 +116,7 @@ export const FINDING_KINDS = {
   improvement: ImprovementData,
   slow_api: SlowApiData,
   artifact: ArtifactData,
+  diagram: DiagramData,
 } as const
 
 export type FindingKind = keyof typeof FINDING_KINDS

@@ -53,3 +53,26 @@ body {
     transform: none;
   }
 }
+
+/* Diagram elements that link to timeline events (see components/Diagrams.tsx).
+   Mermaid writes its node styles with !important, so the selection outline needs it too. */
+.mf-diagram .mf-linked {
+  cursor: pointer;
+}
+
+.mf-diagram .mf-linked:hover {
+  opacity: 0.8;
+}
+
+.mf-diagram g.mf-selected :is(rect, polygon, circle, ellipse, path) {
+  /* biome-ignore lint/complexity/noImportantStyles: overrides Mermaid's own !important styles */
+  stroke: var(--color-accent) !important;
+  /* biome-ignore lint/complexity/noImportantStyles: overrides Mermaid's own !important styles */
+  stroke-width: 3px !important;
+}
+
+.mf-diagram text.mf-selected {
+  /* biome-ignore lint/complexity/noImportantStyles: overrides Mermaid's own !important styles */
+  fill: var(--color-accent) !important;
+  font-weight: 600;
+}

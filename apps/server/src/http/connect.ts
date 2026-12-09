@@ -41,7 +41,7 @@ connect.get('/', (c) => {
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="${CONNECT_META_NAME}" content="${JSON.stringify(cfg)}" />
   <title>Connect ModCap · ModFactory</title>
-  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <link rel="icon" type="image/png" href="/favicon.png" />
   <style>
     :root { color-scheme: light dark; --accent: #7c5cff; font-family: ui-sans-serif, system-ui, sans-serif; }
     body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: Canvas; }

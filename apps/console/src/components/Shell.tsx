@@ -48,9 +48,8 @@ export function Shell() {
   return (
     <div className="flex h-full">
       <aside className="flex w-60 shrink-0 flex-col border-r border-line bg-panel">
-        <div className="flex items-center gap-2.5 px-4 py-4">
+        <div className="flex items-center px-4 pt-7 pb-6">
           <Logo className="h-5 w-auto" />
-          <span className="font-semibold tracking-tight">ModFactory</span>
         </div>
         <nav className="flex-1 space-y-0.5 px-2">
           {nav

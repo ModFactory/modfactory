@@ -16,6 +16,7 @@ import {
 } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useParams } from 'react-router'
+import { Diagrams } from '../components/Diagrams.tsx'
 import {
   Card,
   CardHeader,
@@ -29,6 +30,7 @@ import {
 } from '../components/ui.tsx'
 import { api, type Finding, type Flow, type FlowEvent } from '../lib/api.ts'
 import { dateTime, duration, offset } from '../lib/format.ts'
+import { jumpToEvents } from '../lib/timeline.ts'
 
 const PAGE = 500
 
@@ -79,9 +81,13 @@ export function FlowPage() {
         <ProcessCallout status={flow.status} />
       )}
 
+      {(flow.status === 'processed' || findings.some((f) => f.kind === 'diagram')) && (
+        <Diagrams flowId={flow.id} findings={findings} />
+      )}
+
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_400px]">
         <Timeline flowId={flow.id} />
-        <Findings findings={findings} />
+        <Findings findings={findings.filter((f) => f.kind !== 'diagram')} />
       </div>
     </>
   )
@@ -332,15 +338,6 @@ const KINDS: { kind: FindingKind; label: string }[] = [
   { kind: 'artifact', label: 'Artifacts' },
 ]
 
-function jumpTo(seq: number) {
-  const el = document.getElementById(`evt-${seq}`)
-  if (!el) return
-  el.scrollIntoView({ behavior: 'smooth', block: 'center' })
-  el.classList.remove('flash')
-  void el.offsetWidth
-  el.classList.add('flash')
-}
-
 function Findings({ findings }: { findings: Finding[] }) {
   if (findings.length === 0) {
     return (
@@ -449,7 +446,7 @@ function FindingItem({ f }: { f: Finding }) {
         {f.eventRefs.map((seq) => (
           <button
             key={seq}
-            onClick={() => jumpTo(seq)}
+            onClick={() => jumpToEvents([seq])}
             className="rounded bg-panel-2 px-1.5 py-0.5 font-mono text-[10px] text-muted hover:bg-accent-soft hover:text-accent"
           >
             #{seq}

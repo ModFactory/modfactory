@@ -1,3 +1,7 @@
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
 /**
  * ModFactory has no AI of its own. These texts are how it delegates the thinking
  * to the developer's AI: the server hands out the raw capture plus these
@@ -7,6 +11,8 @@
 export const SERVER_INSTRUCTIONS = `ModFactory stores recordings ("flows") of business users doing real work in legacy web apps: their clicks, inputs, page changes, network calls with payloads, screenshots, and a transcript of what they said out loud, all on one timeline.
 
 ModFactory has no AI of its own. You are the analyst. When a user asks about a flow that is not processed yet, offer to process it. To process: call start_processing, follow the instructions it returns, write each result with the add_* tools, then call complete_processing.
+
+To make or remake a flow's diagrams on request (user journey, friction flowchart, API sequence), call start_diagrams.
 
 Useful starting points: hello (check the connection and see what's waiting), list_flows ("show flows"), get_flow, list_findings. Every finding you write is attributed to you (the model) and to the developer whose token you use, so pass your exact model name in the model field.`
 
@@ -28,6 +34,7 @@ You are analyzing a recording of a real business user doing their job in a legac
 4. **Pain points** (add_pain_point): where the user struggled, complained, hesitated, retyped, or waited. Quote the transcript.
 5. **Improvements** (add_improvement): concrete ideas that fix pain points. Reference the pain point finding ids they address.
 6. **Slow API calls** (flag_slow_api): network calls that took over 1000 ms, or that the user visibly waited on.
+7. **Diagrams** (save_diagram): a user journey, a friction flowchart and an API sequence diagram. Follow diagramInstructions in this response. If save_diagram reports problems, fix them and save again.
 
 Then call **complete_processing** with a short title, a 2 to 4 sentence summary, and your model name.
 
@@ -39,3 +46,27 @@ Then call **complete_processing** with a short title, a 2 to 4 sentence summary,
 
 export const PROCESS_FLOW_PROMPT = (flowId: string) =>
   `Process ModFactory flow ${flowId}. Call start_processing with flowId "${flowId}", follow the instructions it returns exactly, write every finding with the add_* tools, and finish with complete_processing. Then give me a short summary of what you found.`
+
+export const GENERATE_DIAGRAMS_PROMPT = (flowId: string) =>
+  `Make the diagrams for ModFactory flow ${flowId}. Call start_diagrams with flowId "${flowId}", follow the instructions it returns, and save each diagram with save_diagram. If save_diagram reports problems, fix them and save again. Then tell me what each diagram shows.`
+
+/**
+ * Instructions that live in Markdown files next to the server (apps/server/instructions/),
+ * so they can be edited without touching code. Read on every call: an edit applies to the
+ * next request, no rebuild or restart.
+ */
+function instructionsDir(): string {
+  const here = path.dirname(fileURLToPath(import.meta.url))
+  // ../../instructions from src/mcp (dev), ../instructions from dist (build).
+  for (const candidate of [
+    path.resolve(here, '../../instructions'),
+    path.resolve(here, '../instructions'),
+  ]) {
+    if (fs.existsSync(path.join(candidate, 'diagrams.md'))) return candidate
+  }
+  throw new Error('Could not find the instructions folder (apps/server/instructions).')
+}
+
+/** How to draw a flow's three diagrams. Source: apps/server/instructions/diagrams.md */
+export const diagramInstructions = () =>
+  fs.readFileSync(path.join(instructionsDir(), 'diagrams.md'), 'utf8')

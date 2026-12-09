@@ -53,9 +53,18 @@ ModFactory has no model and stores no AI keys. A developer creates a personal MC
 1. `list_flows`: the AI sees unprocessed flows.
 2. `start_processing`: claims the flow (30-minute lease so two AIs don't collide) and returns **the processing instructions**, the transcript and the first page of events.
 3. The AI reads more with `get_flow_events` and writes results with typed tools: `add_step`, `add_use_case`, `add_business_rule`, `add_pain_point`, `add_improvement`, `flag_slow_api`, `save_artifact`. Each tool validates its input with the Zod schema in `packages/shared/src/findings.ts`, so results have the same shape whatever model wrote them.
-4. `complete_processing`: marks the flow processed with the model name, the developer (from the token) and the time.
+4. `save_diagram`, three times: a user journey, a friction flowchart and an API sequence diagram, in Mermaid (see Diagrams below).
+5. `complete_processing`: marks the flow processed with the model name, the developer (from the token) and the time.
 
 The processing instructions live in `apps/server/src/mcp/instructions.ts`. That file is the product's "prompt", so treat changes to it like code changes.
+
+### Diagrams
+Each processed flow gets three Mermaid diagrams, for people to paste into GitHub, Jira, Confluence or Notion: a **user journey** (steps scored 1 to 5 by how the participant felt), a **friction flowchart** (pain, slow, like and workaround nodes) and an **API sequence** (user actions and the calls they trigger, slow calls flagged).
+
+- **The AI draws them.** The instructions are in `apps/server/instructions/diagrams.md`, read fresh on every call, so an edit applies to the next request with no rebuild or restart. `start_processing` includes them; `start_diagrams` hands them out on their own, for making or remaking diagrams on request.
+- **The server checks them before saving** (`apps/server/src/diagrams.ts`). The diagram must parse with Mermaid's own parser. That parser needs a DOM, so it runs in a worker thread with jsdom (`src/lib/mermaid-worker.ts`), away from the main thread's globals. Every flowchart node, journey task and sequence message must link to events that exist in the flow. No values captured in the session may appear (typed values, values from request and response bodies, query strings), and neither may emails, UUIDs or ids in URL paths. Theme settings are not allowed, palette fills must set a text color, and highlights must be translucent, so the diagram reads on light and dark pages. Any problems go back to the AI as one numbered list, and nothing is saved until it passes.
+- **Versions.** Diagrams are findings of kind `diagram`. Each save is a new version (1, 2, 3...) per flow and type. Nothing regenerates on its own, and old versions stay.
+- **Console.** The flow page renders them with the same Mermaid version, previews them in light or dark, copies the source as Mermaid or as a Markdown block, and downloads SVG or PNG. Click an element to see its events, then jump to them in the timeline.
 
 ## Decisions
 

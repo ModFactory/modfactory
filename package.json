@@ -25,6 +25,7 @@
     "lint": "biome check .",
     "format": "biome check --write .",
     "brand": "node brand/build.mjs",
+    "demo": "node scripts/demo-session.mjs",
     "preinstall": "node scripts/check-node.mjs",
     "prestart": "node scripts/check-node.mjs",
     "predev": "node scripts/check-node.mjs"

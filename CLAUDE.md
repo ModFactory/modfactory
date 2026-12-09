@@ -21,5 +21,7 @@ Monorepo (npm workspaces). ModFactory = server + admin console + MCP; ModCap = C
 - IDs are prefixed (`prj_`, `flw_`, `fnd_`… see `ID_PREFIX`). Secrets are `mf<kind>_…` and stored only as sha256 hashes.
 - Contract changes (capture events, findings, page↔extension messages) start in `packages/shared`.
 - `apps/server/src/mcp/instructions.ts` is the prompt that tells developers' AIs how to process flows. Changes there change product output: review them like code.
+- `apps/server/instructions/*.md` are prompts too, kept in Markdown so they can be edited without code (read on every call). `diagrams.md` tells the AI how to draw a flow's diagrams. Its examples must pass the server's diagram checks, and `apps/server/test/diagrams.test.ts` checks that they do.
+- Try processing without recording: add a participant, then `npm run demo -- --code <code>` records a demo session through the ModCap API.
 - ModFactory never calls an LLM or stores AI keys. Analysis always happens in the client's AI over MCP.
 - Naming: "ModFactory", "ModCap", "ModSpec" in prose; `modfactory` / `@modfactory/*` / `MODFACTORY_*` in code.

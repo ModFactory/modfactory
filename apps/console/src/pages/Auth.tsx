@@ -16,9 +16,8 @@ function AuthFrame({
   return (
     <div className="flex min-h-full items-center justify-center bg-[radial-gradient(ellipse_at_top,rgba(124,92,255,0.15),transparent_60%)] p-6">
       <div className="w-full max-w-sm">
-        <div className="mb-8 flex items-center gap-2.5">
+        <div className="mb-8 flex items-center">
           <Logo />
-          <span className="text-lg font-semibold tracking-tight">ModFactory</span>
         </div>
         <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
         <div className="mt-2 mb-6 text-sm text-muted">{sub}</div>
