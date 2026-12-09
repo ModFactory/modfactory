@@ -27,7 +27,7 @@ No API keys, ever. ModFactory has no AI of its own: your AI connects in. Voice i
 ### 2. Get the code and start it
 
 ```bash
-git clone git@github.com:mattnicolls/modfactory.git
+git clone git@github.com:ModFactory/modfactory.git
 cd modfactory
 nvm install
 npm install
