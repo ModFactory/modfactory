@@ -12,3 +12,5 @@ dist/
 .DS_Store
 coverage/
 *.log
+.idea/
+apps/modcap/*.zip
