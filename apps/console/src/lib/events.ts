@@ -5,7 +5,6 @@ import {
   Keyboard,
   type LucideIcon,
   MessageSquareQuote,
-  Mic,
   MousePointerClick,
   Navigation,
 } from 'lucide-react'
@@ -18,7 +17,6 @@ export const EVENT_KIND: Record<string, { icon: LucideIcon; label: string }> = {
   navigation: { icon: Navigation, label: 'Page' },
   network: { icon: Globe, label: 'API call' },
   transcript: { icon: MessageSquareQuote, label: 'Narration' },
-  audio: { icon: Mic, label: 'Voice clip' },
   screenshot: { icon: Camera, label: 'Screenshot' },
   marker: { icon: Flag, label: 'Marker' },
 }
@@ -51,12 +49,6 @@ export function pathOf(url: string): string {
     return url
   }
 }
-
-/**
- * Voice clips stay out of the event list: the transcript lines are what's worth reading, and each
- * line plays its clip in the detail pane.
- */
-export const inList = (e: TimelineEvent) => e.type !== 'audio'
 
 export const isError = (e: TimelineEvent) => e.type === 'network' && Number(e.payload.status) >= 400
 export const isSlow = (e: TimelineEvent) =>
@@ -100,11 +92,6 @@ export function describe(e: TimelineEvent): { title: string; sub: string } {
     }
     case 'transcript':
       return { title: `“${str(p.text)}”`, sub: '' }
-    case 'audio':
-      return {
-        title: 'Voice clip',
-        sub: p.durationMs != null ? `${Math.round(Number(p.durationMs) / 1000)}s` : '',
-      }
     case 'screenshot':
       return { title: 'Screenshot', sub: pathOf(str(p.url)) }
     default:

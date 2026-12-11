@@ -20,24 +20,35 @@ function isTrustedTransport(url: string) {
   }
 }
 
+/** "A", "A and B", "A, B and C". */
+function list(names: string[]) {
+  return names.length < 2
+    ? (names[0] ?? '')
+    : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`
+}
+
 async function main() {
   const res = await sendToBackground<Result<PendingConnect>>({
     type: 'getConnectRequest',
     requestId,
   })
   if (!res.ok) return fail(res.error)
-  const { config, alreadyLinked } = res
+  const { config, replaces, others } = res
 
   $('server').textContent = config.serverUrl
   $('who').textContent = config.participant
     ? `${config.participant.name}${config.participant.role ? ` (${config.participant.role})` : ''}`
-    : `Participant code ${config.code}`
+    : 'A participant'
   $('project').textContent = config.project ? `Project: ${config.project.name}` : ''
   $('insecure').hidden = isTrustedTransport(config.serverUrl)
-  if (alreadyLinked) {
+  if (replaces) {
     $('relink').hidden = false
     $('relink').textContent =
-      `This replaces the current link${alreadyLinked.participantName ? ` (${alreadyLinked.participantName})` : ''} to ${alreadyLinked.serverUrl}.`
+      `ModCap is already linked to this project, as ${replaces.participantName}. This link replaces that one.`
+  } else if (others.length) {
+    $('also').hidden = false
+    $('also').textContent =
+      `ModCap stays linked to ${list(others)} too. When you record, you choose which project it goes to.`
   }
   $('body').hidden = false
 

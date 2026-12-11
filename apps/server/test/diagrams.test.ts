@@ -8,7 +8,6 @@ import { DEMO_EVENTS } from '../../../scripts/demo-session.mjs'
 
 process.env.MODFACTORY_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'modfactory-test-'))
 process.env.MODFACTORY_LOG = '0'
-process.env.MODFACTORY_TRANSCRIBE = '0'
 
 const { runMigrations, db, schema } = await import('../src/db/index.ts')
 const { createApp } = await import('../src/http/app.ts')

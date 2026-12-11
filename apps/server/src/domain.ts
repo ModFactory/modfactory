@@ -7,19 +7,20 @@ import path from 'node:path'
 import {
   type CaptureEvent,
   type CaptureStatus,
-  type ExtAudioRequest,
-  type ExtAudioResponse,
   FINDING_KINDS,
   type FindingKind,
+  INVITE_TTL_DAYS,
   OPEN_REQUEST_STATUSES,
+  type ParticipantAccess,
   type RequestStatus,
 } from '@modfactory/shared'
 import { aliasedTable, and, asc, count, desc, eq, gt, inArray, isNull, sql } from 'drizzle-orm'
 import { config } from './config.ts'
 import { db, now, schema } from './db/index.ts'
 import { bus } from './lib/bus.ts'
-import { newId, newParticipantCode } from './lib/ids.ts'
-import { decodeWav, SAMPLE_RATE, transcribe } from './lib/transcribe.ts'
+import { hashToken } from './lib/crypto.ts'
+import { emailStatus, sendEmail } from './lib/email.ts'
+import { newId, newSecret } from './lib/ids.ts'
 
 const {
   projects,
@@ -44,7 +45,7 @@ export interface Actor {
 export class DomainError extends Error {
   constructor(
     message: string,
-    readonly status: 400 | 403 | 404 | 409 = 400,
+    readonly status: 400 | 403 | 404 | 409 | 410 | 502 = 400,
   ) {
     super(message)
   }
@@ -103,47 +104,293 @@ export function createProject(
 
 /* --------------------------- participants --------------------------- */
 
+type ParticipantRow = typeof participants.$inferSelect
+
+/** Where a participant's ModCap access stands: the one rule the console and ModCap share. */
+export function participantAccess(
+  p: Pick<
+    ParticipantRow,
+    'disabledAt' | 'linkedAt' | 'inviteHash' | 'inviteUsedAt' | 'inviteExpiresAt'
+  >,
+  at = now(),
+): ParticipantAccess {
+  if (p.disabledAt) return 'disabled'
+  if (p.linkedAt) return 'connected'
+  if (p.inviteHash && !p.inviteUsedAt)
+    return p.inviteExpiresAt && p.inviteExpiresAt > at ? 'invited' : 'invite_expired'
+  return 'not_invited'
+}
+
+/** What the console shows for a participant. Never the invite or token hashes. */
+function publicParticipant(p: ParticipantRow) {
+  return {
+    id: p.id,
+    projectId: p.projectId,
+    name: p.name,
+    role: p.role,
+    email: p.email,
+    access: participantAccess(p),
+    invitedAt: p.invitedAt,
+    inviteExpiresAt: p.inviteExpiresAt,
+    inviteEmailedTo: p.inviteUsedAt ? null : p.inviteEmailedTo,
+    linkedAt: p.linkedAt,
+    lastSeenAt: p.lastSeenAt,
+    modcapVersion: p.modcapVersion,
+    disabledAt: p.disabledAt,
+    createdAt: p.createdAt,
+  }
+}
+
 export function listParticipants(projectId: string) {
   return db
-    .select({
-      id: participants.id,
-      name: participants.name,
-      role: participants.role,
-      code: participants.code,
-      linkedAt: participants.linkedAt,
-      lastSeenAt: participants.lastSeenAt,
-      modcapVersion: participants.modcapVersion,
-      createdAt: participants.createdAt,
-    })
+    .select()
     .from(participants)
     .where(eq(participants.projectId, projectId))
     .orderBy(asc(participants.createdAt))
     .all()
+    .map(publicParticipant)
 }
 
 export function createParticipant(
   projectId: string,
-  input: { name: string; role?: string | null },
+  input: { name: string; role?: string | null; email?: string | null },
 ) {
   getProject(projectId)
-  // Codes are short, so retry on the (rare) collision.
-  for (let attempt = 0; attempt < 10; attempt++) {
-    const code = newParticipantCode()
-    const taken = db
-      .select({ id: participants.id })
-      .from(participants)
-      .where(eq(participants.code, code))
-      .get()
-    if (taken) continue
-    const row = { id: newId('ptc'), projectId, name: input.name, role: input.role ?? null, code }
-    db.insert(participants).values(row).run()
-    return row
-  }
-  throw new Error('Could not allocate a participant code')
+  const id = newId('ptc')
+  db.insert(participants)
+    .values({
+      id,
+      projectId,
+      name: input.name,
+      role: input.role || null,
+      email: input.email || null,
+    })
+    .run()
+  return publicParticipant(getParticipant(id))
 }
 
-export function findParticipantByCode(code: string) {
-  return db.select().from(participants).where(eq(participants.code, code.trim())).get()
+/** Name, role and email. Changing the email doesn't touch an invite already sent. */
+export function updateParticipant(
+  id: string,
+  input: { name?: string; role?: string | null; email?: string | null },
+) {
+  const participant = getParticipant(id)
+  db.update(participants)
+    .set({
+      ...(input.name !== undefined && { name: input.name }),
+      ...(input.role !== undefined && { role: input.role || null }),
+      ...(input.email !== undefined && { email: input.email || null }),
+    })
+    .where(eq(participants.id, id))
+    .run()
+  changed(participant)
+  return publicParticipant(getParticipant(id))
+}
+
+function getParticipant(id: string) {
+  const participant = db.select().from(participants).where(eq(participants.id, id)).get()
+  if (!participant) throw new DomainError(`Participant ${id} not found`, 404)
+  return participant
+}
+
+const changed = (p: ParticipantRow) =>
+  bus.publish({ type: 'participant.changed', projectId: p.projectId, participantId: p.id })
+
+/** The invite, ready for the admin to send themselves (or, later, for the server to email). */
+function inviteMessage(p: ParticipantRow, project: { name: string }, url: string, from: string) {
+  return {
+    subject: `Connect ModCap for ${project.name}`,
+    text: [
+      `Hi ${p.name},`,
+      '',
+      `I'd like you to record how you do a few tasks in ${project.name}, so we can make it better. You'll use ModCap, a Chrome extension that records your clicks, the screens you visit and what you say while you work.`,
+      '',
+      'Open this link in Chrome to set it up:',
+      url,
+      '',
+      `It walks you through installing ModCap and connecting it. The link works once and expires in ${INVITE_TTL_DAYS} days.`,
+      '',
+      'Thanks,',
+      from,
+    ].join('\n'),
+  }
+}
+
+/**
+ * A new one-time connect link for a participant. It replaces any earlier link, and
+ * disconnects their current ModCap: inviting again is how access is reset.
+ */
+export function inviteParticipant(id: string, actor: Actor) {
+  const participant = getParticipant(id)
+  if (participant.disabledAt)
+    throw new DomainError(`${participant.name} is disabled. Enable them first.`, 409)
+  const code = newSecret('inv')
+  const invitedAt = now()
+  const inviteExpiresAt = new Date(Date.now() + INVITE_TTL_DAYS * 86_400_000).toISOString()
+  db.update(participants)
+    .set({
+      inviteHash: hashToken(code),
+      invitedAt,
+      inviteExpiresAt,
+      inviteUsedAt: null,
+      inviteEmailedTo: null,
+      extTokenHash: null,
+      linkedAt: null,
+    })
+    .where(eq(participants.id, id))
+    .run()
+  changed(participant)
+  const project = getProject(participant.projectId)
+  const url = `${config.publicUrl}/connect?code=${encodeURIComponent(code)}`
+  return {
+    participant: publicParticipant(getParticipant(id)),
+    project: { id: project.id, name: project.name },
+    url,
+    code,
+    expiresAt: inviteExpiresAt,
+    message: inviteMessage(participant, project, url, actor.displayName),
+  }
+}
+
+/** What happened to an invite's email. Without one, the admin sends the invite themselves. */
+export type InviteEmail =
+  | { status: 'sent'; to: string }
+  | { status: 'not_configured' }
+  | { status: 'no_address' }
+  | { status: 'failed'; to: string; error: string }
+
+/**
+ * A new invite (see inviteParticipant), emailed to the participant if this server can send
+ * email and they have an address. A failed send leaves the link working: the console falls
+ * back to copying it.
+ */
+export async function sendInvite(id: string, actor: Actor) {
+  const invite = inviteParticipant(id, actor)
+  const email = await emailInvite(invite)
+  return { ...invite, participant: publicParticipant(getParticipant(id)), email }
+}
+
+async function emailInvite(invite: ReturnType<typeof inviteParticipant>): Promise<InviteEmail> {
+  const to = invite.participant.email
+  if (!emailStatus().configured) return { status: 'not_configured' }
+  if (!to) return { status: 'no_address' }
+  try {
+    await sendEmail({ to, ...invite.message })
+  } catch (err) {
+    console.error(`Invite email to participant ${invite.participant.id} failed:`, err)
+    return { status: 'failed', to, error: (err as Error).message }
+  }
+  const row = getParticipant(invite.participant.id)
+  // Only if this is still their current invite: a quick second click may have replaced it.
+  if (row.invitedAt === invite.participant.invitedAt) {
+    db.update(participants).set({ inviteEmailedTo: to }).where(eq(participants.id, row.id)).run()
+    changed(row)
+  }
+  return { status: 'sent', to }
+}
+
+/** Checks the mail settings by sending a short email. */
+export async function sendTestEmail(to: string) {
+  try {
+    await sendEmail({
+      to,
+      subject: 'ModFactory test email',
+      text: [
+        `This is a test email from the ModFactory server at ${config.publicUrl}.`,
+        '',
+        'It arrived, so this server can email participants their invites.',
+      ].join('\n'),
+    })
+  } catch (err) {
+    throw new DomainError(`The email wasn't sent: ${(err as Error).message}`, 502)
+  }
+}
+
+/** What a connect link leads to, without using it up: for the /connect page. */
+export function findInvite(code: string) {
+  const participant = db
+    .select()
+    .from(participants)
+    .where(eq(participants.inviteHash, hashToken(code.trim())))
+    .get()
+  if (!participant) return { state: 'unknown' as const }
+  const project = getProject(participant.projectId)
+  const state = participant.disabledAt
+    ? ('disabled' as const)
+    : participant.inviteUsedAt
+      ? ('used' as const)
+      : !participant.inviteExpiresAt || participant.inviteExpiresAt <= now()
+        ? ('expired' as const)
+        : ('ok' as const)
+  return { state, participant, project }
+}
+
+export const INVITE_PROBLEM = {
+  unknown: ["This link isn't valid. Ask your ModFactory admin for a new one.", 404],
+  used: [
+    "This link was already used. If that wasn't you, ask your ModFactory admin for a new one.",
+    409,
+  ],
+  expired: ['This link has expired. Ask your ModFactory admin for a new one.', 410],
+  disabled: ['Your access was turned off. Ask your ModFactory admin.', 403],
+} as const
+
+/** ModCap trades a connect link for its access token. The link works once. */
+export function redeemInvite(code: string, modcapVersion: string | null) {
+  const invite = findInvite(code)
+  if (invite.state !== 'ok') {
+    const [message, status] = INVITE_PROBLEM[invite.state]
+    throw new DomainError(message, status)
+  }
+  const { participant, project } = invite
+  const token = newSecret('ext')
+  const at = now()
+  db.update(participants)
+    .set({
+      inviteUsedAt: at,
+      extTokenHash: hashToken(token),
+      linkedAt: at,
+      lastSeenAt: at,
+      modcapVersion,
+    })
+    .where(eq(participants.id, participant.id))
+    .run()
+  bus.publish({ type: 'participant.linked', projectId: project.id, participantId: participant.id })
+  return { token, participant, project }
+}
+
+/**
+ * Turn off a participant's access without losing their work: ModCap stops, their link stops
+ * working and open requests are cancelled. Their captures and findings stay.
+ */
+export function disableParticipant(id: string) {
+  const participant = getParticipant(id)
+  if (participant.disabledAt) return
+  db.update(participants)
+    .set({ disabledAt: now(), extTokenHash: null, linkedAt: null })
+    .where(eq(participants.id, id))
+    .run()
+  for (const request of listRequests({ participantId: id, open: true }))
+    setRequestStatus(request.id, 'cancelled')
+  changed(participant)
+}
+
+/** Back to "not invited": an old link stays dead, so they need a new one. */
+export function enableParticipant(id: string) {
+  const participant = getParticipant(id)
+  if (!participant.disabledAt) return
+  db.update(participants)
+    .set({
+      disabledAt: null,
+      inviteHash: null,
+      invitedAt: null,
+      inviteExpiresAt: null,
+      inviteUsedAt: null,
+      inviteEmailedTo: null,
+    })
+    .where(eq(participants.id, id))
+    .run()
+  changed(participant)
 }
 
 /* ------------------------------- stats ------------------------------ */
@@ -263,6 +510,7 @@ export function listFlows(filter: { projectId?: string } = {}) {
       projectName: projects.name,
       name: flows.name,
       description: flows.description,
+      tags: flows.tags,
       createdAt: flows.createdAt,
       captureCount: sql<number>`coalesce(${captureStats.total}, 0)`,
       processedCount: sql<number>`coalesce(${captureStats.processed}, 0)`,
@@ -338,7 +586,36 @@ export function createFlow(
   return insertFlow(projectId, input, actor.userId)
 }
 
-export function updateFlow(id: string, input: { name?: string; description?: string | null }) {
+export const TAG_LIMITS = { length: 40, perFlow: 20 }
+
+/**
+ * Tags as stored: trimmed, inner spaces collapsed, one of each (ignoring case). A tag the project
+ * already uses keeps the project's spelling, so "billing" files under "Billing".
+ */
+export function normalizeTags(projectId: string, tags: string[]): string[] {
+  const known = new Map<string, string>()
+  for (const row of db
+    .select({ tags: flows.tags })
+    .from(flows)
+    .where(eq(flows.projectId, projectId))
+    .all())
+    for (const tag of row.tags) known.set(tag.toLowerCase(), tag)
+  const out = new Map<string, string>()
+  for (const raw of tags) {
+    const tag = raw.replace(/\s+/g, ' ').trim().slice(0, TAG_LIMITS.length).trim()
+    if (!tag) continue
+    const key = tag.toLowerCase()
+    if (!out.has(key)) out.set(key, known.get(key) ?? tag)
+  }
+  if (out.size > TAG_LIMITS.perFlow)
+    throw new DomainError(`A flow can have at most ${TAG_LIMITS.perFlow} tags.`, 400)
+  return [...out.values()]
+}
+
+export function updateFlow(
+  id: string,
+  input: { name?: string; description?: string | null; tags?: string[] },
+) {
   const flow = getFlow(id)
   if (input.name !== undefined) assertNameFree(flow.projectId, input.name, id)
   db.update(flows)
@@ -347,6 +624,7 @@ export function updateFlow(id: string, input: { name?: string; description?: str
       ...(input.description !== undefined
         ? { description: input.description?.trim() || null }
         : {}),
+      ...(input.tags !== undefined ? { tags: normalizeTags(flow.projectId, input.tags) } : {}),
     })
     .where(eq(flows.id, id))
     .run()
@@ -391,6 +669,7 @@ export function listCaptures(
       projectName: projects.name,
       flowId: captures.flowId,
       flowName: flows.name,
+      name: captures.name,
       title: captures.title,
       status: captures.status,
       eventCount: captures.eventCount,
@@ -552,6 +831,24 @@ export function startLegacyCapture(
 }
 
 /** File a capture under another flow of the same project. */
+/**
+ * An admin names a capture, say "Player has unpaid fees" or "Bug: save reloads the list". Empty
+ * clears it, and the capture goes back to being known by who recorded it and when.
+ */
+export function renameCapture(captureId: string, name: string | null) {
+  const capture = getCapture(captureId)
+  const clean = name?.replace(/\s+/g, ' ').trim().slice(0, 200).trim() || null
+  db.update(captures).set({ name: clean }).where(eq(captures.id, captureId)).run()
+  bus.publish({
+    type: 'capture.updated',
+    projectId: capture.projectId,
+    flowId: capture.flowId,
+    captureId,
+    status: capture.status,
+  })
+  return getCapture(captureId)
+}
+
 export function moveCapture(captureId: string, flowId: string) {
   const capture = getCapture(captureId)
   const flow = getFlow(flowId)
@@ -669,10 +966,16 @@ export function createRequests(
 ) {
   const flow = getFlow(flowId)
   const ids = [...new Set(input.participantIds)]
-  const inProject = new Set(listParticipants(flow.projectId).map((p) => p.id))
+  const inProject = new Map(listParticipants(flow.projectId).map((p) => [p.id, p]))
   const outside = ids.filter((id) => !inProject.has(id))
   if (outside.length)
     throw new DomainError(`Not a participant in this project: ${outside.join(', ')}`, 400)
+  const inactive = ids.flatMap((id) => {
+    const p = inProject.get(id)
+    return p?.disabledAt ? [p.name] : []
+  })
+  if (inactive.length)
+    throw new DomainError(`Disabled, so they can't be asked: ${inactive.join(', ')}`, 400)
   const open = new Set(listRequests({ flowId, open: true }).map((r) => r.participantId))
   const created: string[] = []
   for (const participantId of ids) {
@@ -717,61 +1020,6 @@ export function declineRequest(id: string, participantId: string) {
   if (request.status !== 'pending')
     throw new DomainError(`This request is already ${request.status}.`, 409)
   setRequestStatus(id, 'declined')
-}
-
-/* ------------------------------ narration ---------------------------- */
-
-const MAX_TEST_CLIP_MS = 20_000
-
-/**
- * Store one clip of narration and transcribe it. ModCap puts the returned audio and
- * transcript events on the capture's timeline itself, so its sequence numbers stay its own.
- */
-export async function addAudio(
-  captureId: string,
-  clip: ExtAudioRequest,
-): Promise<ExtAudioResponse> {
-  assertWritable(captureId)
-  const buf = Buffer.from(clip.wav, 'base64')
-  let pcm: Float32Array
-  try {
-    pcm = decodeWav(buf).pcm
-  } catch (err) {
-    throw new DomainError(err instanceof Error ? err.message : 'Bad audio')
-  }
-  const blobId = storeBlob(captureId, 'audio/wav', buf)
-  try {
-    const segments = await transcribe(pcm)
-    if (!segments) return { blobId, segments: [], transcription: 'off' }
-    return {
-      blobId,
-      transcription: 'ok',
-      segments: segments.map((seg) => ({
-        t: clip.t + seg.start,
-        tEnd: clip.t + seg.end,
-        text: seg.text,
-      })),
-    }
-  } catch (err) {
-    console.warn('[modfactory] transcription failed:', err)
-    return { blobId, segments: [], transcription: 'failed' }
-  }
-}
-
-/** Microphone test from ModCap's setup page: transcribe, store nothing. */
-export async function transcribeTest(wav: string) {
-  let pcm: Float32Array
-  try {
-    pcm = decodeWav(Buffer.from(wav, 'base64')).pcm
-  } catch (err) {
-    throw new DomainError(err instanceof Error ? err.message : 'Bad audio')
-  }
-  if (pcm.length > (MAX_TEST_CLIP_MS / 1000) * SAMPLE_RATE)
-    throw new DomainError('Test clip too long')
-  const segments = await transcribe(pcm)
-  return segments
-    ? { transcription: 'ok' as const, text: segments.map((s) => s.text).join(' ') }
-    : { transcription: 'off' as const, text: '' }
 }
 
 function assertWritable(captureId: string) {
@@ -994,6 +1242,33 @@ export function getBlob(id: string) {
   const blob = db.select().from(blobs).where(eq(blobs.id, id)).get()
   if (!blob) throw new DomainError('Blob not found', 404)
   return { ...blob, absPath: path.join(config.dataDir, 'blobs', blob.path) }
+}
+
+/**
+ * ModFactory keeps what participants said as text only. Servers from before that stored their
+ * voice too: delete those recordings (files and timeline entries). Once they're gone this is a
+ * single lookup in the blobs table.
+ */
+export function deleteVoiceRecordings(): number {
+  const clips = db
+    .select({ id: blobs.id, path: blobs.path })
+    .from(blobs)
+    .where(sql`${blobs.mime} like 'audio/%'`)
+    .all()
+  if (!clips.length) return 0
+  db.transaction((tx) => {
+    tx.delete(captureEvents).where(eq(captureEvents.type, 'audio')).run()
+    tx.delete(blobs)
+      .where(
+        inArray(
+          blobs.id,
+          clips.map((c) => c.id),
+        ),
+      )
+      .run()
+  })
+  for (const c of clips) fs.rmSync(path.join(config.dataDir, 'blobs', c.path), { force: true })
+  return clips.length
 }
 
 /* ------------------------------- danger zone ------------------------ */

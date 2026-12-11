@@ -3,7 +3,6 @@
 import { zValidator } from '@hono/zod-validator'
 import {
   ExtAppendEventsRequest,
-  ExtAudioRequest,
   type ExtFlowsResponse,
   ExtLinkRequest,
   type ExtLinkResponse,
@@ -19,12 +18,8 @@ import { and, eq } from 'drizzle-orm'
 import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { cors } from 'hono/cors'
-import { z } from 'zod'
-import { db, now, schema } from '../db/index.ts'
+import { db, schema } from '../db/index.ts'
 import * as domain from '../domain.ts'
-import { bus } from '../lib/bus.ts'
-import { hashToken } from '../lib/crypto.ts'
-import { newSecret } from '../lib/ids.ts'
 import { rateLimiter } from '../lib/rateLimit.ts'
 import { clientAddress, type Env, requireParticipant } from './auth.ts'
 
@@ -41,31 +36,19 @@ ext.use('/captures/*', bodyLimit({ maxSize: 25 * 1024 * 1024 }))
 ext.use('/flows/*', bodyLimit({ maxSize: 25 * 1024 * 1024 }))
 
 // Codes are only 6 digits, so throttle guessing per client address.
-const linkAttempts = rateLimiter({ limit: 10, windowMs: 60_000 })
+// Links carry a 190-bit secret, so this only stops floods, not guessing.
+const linkAttempts = rateLimiter({ limit: 30, windowMs: 60_000 })
 
-/** Trade a participant code for a long-lived extension token. */
+/** Trade a connect link's one-time secret for a long-lived extension token. */
 ext.post('/link', zValidator('json', ExtLinkRequest), (c) => {
   if (!linkAttempts(clientAddress(c) ?? 'unknown')) {
     return c.json({ error: 'Too many attempts. Wait a minute and try again.' }, 429)
   }
   const body = c.req.valid('json')
-  const participant = domain.findParticipantByCode(body.code)
-  if (!participant)
-    return c.json({ error: 'That code was not found. Check it with your ModFactory admin.' }, 404)
-  const project = domain.getProject(participant.projectId)
-
-  const token = newSecret('ext')
-  db.update(schema.participants)
-    .set({
-      extTokenHash: hashToken(token),
-      linkedAt: now(),
-      lastSeenAt: now(),
-      modcapVersion: body.modcapVersion ?? c.req.header(MODCAP_VERSION_HEADER) ?? null,
-    })
-    .where(eq(schema.participants.id, participant.id))
-    .run()
-  bus.publish({ type: 'participant.linked', projectId: project.id, participantId: participant.id })
-
+  const { token, participant, project } = domain.redeemInvite(
+    body.code,
+    body.modcapVersion ?? c.req.header(MODCAP_VERSION_HEADER) ?? null,
+  )
   const res: ExtLinkResponse = {
     token,
     participant: { id: participant.id, name: participant.name, role: participant.role },
@@ -75,7 +58,6 @@ ext.post('/link', zValidator('json', ExtLinkRequest), (c) => {
 })
 
 ext.use('/me', requireParticipant)
-ext.use('/transcribe', requireParticipant, bodyLimit({ maxSize: 2 * 1024 * 1024 }))
 ext.use('/captures', requireParticipant)
 ext.use('/captures/*', requireParticipant)
 ext.use('/requests', requireParticipant)
@@ -160,12 +142,6 @@ for (const base of ['/captures', '/flows']) {
     domain.stopCapture(captureId, c.req.valid('json').endedAt)
     return c.json({ ok: true })
   })
-
-  /** One clip of narration: stored, transcribed, and handed back for ModCap to put on the timeline. */
-  ext.post(`${base}/:id/audio`, zValidator('json', ExtAudioRequest), async (c) => {
-    const captureId = ownCapture(c.req.param('id'), c.get('participant').id)
-    return c.json(await domain.addAudio(captureId, c.req.valid('json')))
-  })
 }
 
 /** Legacy start (ModCap 0.2 and earlier): the capture gets a flow of its own. */
@@ -174,10 +150,3 @@ ext.post('/flows', zValidator('json', LegacyExtStartFlowRequest), (c) => {
   const res: LegacyExtStartFlowResponse = { flowId: captureId }
   return c.json(res, 201)
 })
-
-/** ModCap's microphone test: transcribe a few seconds, keep nothing. */
-ext.post(
-  '/transcribe',
-  zValidator('json', z.object({ wav: z.string().max(1_500_000) })),
-  async (c) => c.json(await domain.transcribeTest(c.req.valid('json').wav)),
-)

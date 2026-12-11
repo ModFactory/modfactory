@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowUpRight, FolderKanban, Plus } from 'lucide-react'
 import { useState } from 'react'
-import { Link, Navigate, useNavigate } from 'react-router'
+import { Link, Navigate, useNavigate, useSearchParams } from 'react-router'
 import {
   Button,
   Card,
@@ -13,15 +13,37 @@ import {
   Spinner,
 } from '../components/ui.tsx'
 import { api, type Project } from '../lib/api.ts'
+import { useCurrentProjectId } from '../lib/currentProject.ts'
 import { timeAgo } from '../lib/format.ts'
 import { WELCOME_SKIPPED_KEY } from './Welcome.tsx'
 
-export function ProjectsPage() {
-  const [creating, setCreating] = useState(false)
-  const projects = useQuery({
+const useProjects = () =>
+  useQuery({
     queryKey: ['projects'],
     queryFn: () => api.get<{ projects: Project[] }>('/projects').then((r) => r.projects),
   })
+
+/** `/`: back to the project you were in, or straight into the only one; otherwise the list. */
+export function Home() {
+  const currentId = useCurrentProjectId()
+  const projects = useProjects()
+  if (projects.isPending) return <Spinner />
+  const list = projects.data ?? []
+  const target = list.find((p) => p.id === currentId) ?? (list.length === 1 ? list[0] : undefined)
+  if (target) return <Navigate to={`/projects/${target.id}/flows`} replace />
+  return <ProjectsPage />
+}
+
+export function ProjectsPage() {
+  const [search, setSearch] = useSearchParams()
+  const [creating, setCreatingState] = useState(() => search.has('new'))
+  const setCreating = (on: boolean) => {
+    setCreatingState(on)
+    if (!on && search.has('new')) setSearch({}, { replace: true })
+  }
+  // "New project" in the sidebar, while this page is already open.
+  if (search.has('new') && !creating) setCreatingState(true)
+  const projects = useProjects()
 
   // A brand-new server goes straight into the setup wizard, unless the admin skipped it.
   if (projects.data?.length === 0 && !localStorage.getItem(WELCOME_SKIPPED_KEY)) {
@@ -47,7 +69,7 @@ export function ProjectsPage() {
       ) : projects.data?.length ? (
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {projects.data.map((p) => (
-            <Link key={p.id} to={`/projects/${p.id}`} className="group">
+            <Link key={p.id} to={`/projects/${p.id}/flows`} className="group">
               <Card className="h-full p-4 transition group-hover:border-accent/50">
                 <div className="flex items-start justify-between gap-2">
                   <h3 className="font-medium">{p.name}</h3>
@@ -89,7 +111,7 @@ function NewProject({ onCancel }: { onCancel: () => void }) {
       api.post<{ project: Project }>('/projects', body).then((r) => r.project),
     onSuccess: (project) => {
       qc.invalidateQueries({ queryKey: ['projects'] })
-      navigate(`/projects/${project.id}`)
+      navigate(`/projects/${project.id}/flows`)
     },
   })
   return (

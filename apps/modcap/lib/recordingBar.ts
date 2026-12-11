@@ -131,5 +131,11 @@ export function createRecordingBar(
   const contains = (target: EventTarget | null) =>
     !!host && target instanceof Node && (target === host || host.contains(target))
 
-  return { show, hide, contains, isShown: () => !!host }
+  /** Keep the bar out of a screenshot: hidden, still in place, so nothing on the page moves. */
+  function conceal(hidden: boolean) {
+    if (hidden) host?.style.setProperty('visibility', 'hidden', 'important')
+    else host?.style.removeProperty('visibility')
+  }
+
+  return { show, hide, contains, conceal, isShown: () => !!host }
 }

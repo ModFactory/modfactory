@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useSyncExternalStore } from 'react'
+import { useSyncExternalStore } from 'react'
 
 export type Theme = 'light' | 'dark'
 
@@ -28,25 +28,60 @@ export function useAppTheme(): Theme {
   return useSyncExternalStore(subscribe, getTheme)
 }
 
-/** The app's theme plus a toggle that saves the choice. Mount it once (the shell). */
+/** What the person picked. `system` (the default) follows the operating system's setting. */
+export type ThemeChoice = 'system' | Theme
+
+const choiceListeners = new Set<() => void>()
+
+function readChoice(): ThemeChoice {
+  try {
+    const saved = localStorage.getItem(THEME_KEY)
+    return saved === 'light' || saved === 'dark' ? saved : 'system'
+  } catch {
+    return 'system'
+  }
+}
+
+const systemTheme = (): Theme =>
+  window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+
+/** Save a choice and show it. `system` forgets the saved theme, so the app follows the system. */
+export function setThemeChoice(choice: ThemeChoice) {
+  try {
+    if (choice === 'system') localStorage.removeItem(THEME_KEY)
+    else localStorage.setItem(THEME_KEY, choice)
+  } catch {
+    // Storage blocked: the choice lasts until the page reloads.
+  }
+  apply(choice === 'system' ? systemTheme() : choice)
+  for (const listener of choiceListeners) listener()
+}
+
+function subscribeChoice(onChange: () => void) {
+  choiceListeners.add(onChange)
+  // Another tab changed it.
+  const onStorage = (e: StorageEvent) => {
+    if (e.key !== THEME_KEY) return
+    const choice = readChoice()
+    apply(choice === 'system' ? systemTheme() : choice)
+    onChange()
+  }
+  window.addEventListener('storage', onStorage)
+  return () => {
+    choiceListeners.delete(onChange)
+    window.removeEventListener('storage', onStorage)
+  }
+}
+
+// A `system` choice follows the operating system as it switches, on every page (sign-in and the
+// setup wizard too). index.html picked the theme before first paint.
+window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', (e) => {
+  if (readChoice() === 'system') apply(e.matches ? 'dark' : 'light')
+})
+
+/** The theme shown, the person's choice, and a way to change it. */
 export function useTheme() {
   const theme = useAppTheme()
-
-  // No saved choice: keep following the system.
-  useEffect(() => {
-    const mq = window.matchMedia('(prefers-color-scheme: dark)')
-    const onChange = () => {
-      if (!localStorage.getItem(THEME_KEY)) apply(mq.matches ? 'dark' : 'light')
-    }
-    mq.addEventListener('change', onChange)
-    return () => mq.removeEventListener('change', onChange)
-  }, [])
-
-  const toggle = useCallback(() => {
-    const next = getTheme() === 'dark' ? 'light' : 'dark'
-    apply(next)
-    localStorage.setItem(THEME_KEY, next)
-  }, [])
-
-  return { theme, toggle }
+  const choice = useSyncExternalStore(subscribeChoice, readChoice)
+  return { theme, choice, setChoice: setThemeChoice }
 }

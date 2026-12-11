@@ -190,15 +190,17 @@ export function CopyButton({
   text,
   label = 'Copy',
   className,
+  variant = 'outline',
 }: {
   text: string
   label?: string
   className?: string
+  variant?: Variant
 }) {
   const [done, setDone] = useState(false)
   return (
     <Button
-      variant="outline"
+      variant={variant}
       className={className}
       onClick={async () => {
         await navigator.clipboard.writeText(text)
@@ -207,7 +209,12 @@ export function CopyButton({
       }}
     >
       {done ? (
-        <Check className="size-3.5 text-emerald-700 dark:text-emerald-400" />
+        <Check
+          className={cx(
+            'size-3.5',
+            variant !== 'primary' && 'text-emerald-700 dark:text-emerald-400',
+          )}
+        />
       ) : (
         <Copy className="size-3.5" />
       )}

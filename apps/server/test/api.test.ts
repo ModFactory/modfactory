@@ -6,34 +6,11 @@ import { beforeAll, describe, expect, it } from 'vitest'
 // Isolated data dir per test run; must be set before the server modules load.
 process.env.MODFACTORY_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'modfactory-test-'))
 process.env.MODFACTORY_LOG = '0'
-process.env.MODFACTORY_TRANSCRIBE = '0'
 
 const { runMigrations } = await import('../src/db/index.ts')
 const { createApp } = await import('../src/http/app.ts')
 runMigrations()
 const app = createApp()
-const { setTranscriberForTests, decodeWav } = await import('../src/lib/transcribe.ts')
-
-/** A WAV of `ms` milliseconds of a quiet tone, the shape ModCap uploads. */
-function wav(ms: number) {
-  const n = Math.round((ms / 1000) * 16000)
-  const buf = Buffer.alloc(44 + n * 2)
-  buf.write('RIFF', 0)
-  buf.writeUInt32LE(36 + n * 2, 4)
-  buf.write('WAVEfmt ', 8)
-  buf.writeUInt32LE(16, 16)
-  buf.writeUInt16LE(1, 20)
-  buf.writeUInt16LE(1, 22)
-  buf.writeUInt32LE(16000, 24)
-  buf.writeUInt32LE(32000, 28)
-  buf.writeUInt16LE(2, 32)
-  buf.writeUInt16LE(16, 34)
-  buf.write('data', 36)
-  buf.writeUInt32LE(n * 2, 40)
-  for (let i = 0; i < n; i++) buf.writeInt16LE(Math.round(Math.sin(i / 10) * 3000), 44 + i * 2)
-  return buf.toString('base64')
-}
-
 const json = (body: unknown, headers: Record<string, string> = {}) => ({
   method: 'POST',
   headers: { 'content-type': 'application/json', ...headers },
@@ -63,6 +40,12 @@ describe('flows, capture requests, captures → MCP processing', () => {
   const ext = () => ({ authorization: `Bearer ${extToken}` })
   const get = async (path: string, headers: Record<string, string> = { cookie }) =>
     (await app.request(path, { headers })).json()
+  const invite_ = async (participantId: string) =>
+    (await app.request(`/api/participants/${participantId}/invite`, json({}, { cookie }))).json()
+  const access = async (participantId: string) =>
+    (await get(`/api/projects/${projectId}`)).participants.find(
+      (p: { id: string }) => p.id === participantId,
+    )
 
   beforeAll(async () => {
     // app.request() has no socket, so setup's localhost check needs a real connection;
@@ -95,7 +78,7 @@ describe('flows, capture requests, captures → MCP processing', () => {
     })
   })
 
-  it('creates a project and participants with 6-digit codes', async () => {
+  it('creates a project and participants, and invites them with one-time links', async () => {
     const p = await (
       await app.request('/api/projects', json({ name: 'Customer Maintenance' }, { cookie }))
     ).json()
@@ -107,11 +90,21 @@ describe('flows, capture requests, captures → MCP processing', () => {
           json({ name, role }, { cookie }),
         )
       ).json()
-    const susan = await add('Susan', 'AP')
-    code = susan.participant.code
-    expect(code).toMatch(/^\d{6}$/)
-    expect(susan.connectUrl).toContain(`/connect?code=${code}`)
-    rajCode = (await add('Raj', 'Sales')).participant.code
+    const susan = (await add('Susan', 'AP')).participant
+    expect(susan.access).toBe('not_invited')
+    const invite = await invite_(susan.id)
+    code = invite.code
+    expect(code).toMatch(/^mfinv_[0-9A-Za-z]{32}$/)
+    expect(invite.url).toContain(`/connect?code=${code}`)
+    expect(invite.message.subject).toBe('Connect ModCap for Customer Maintenance')
+    expect(invite.message.text).toContain('Hi Susan,')
+    expect(invite.message.text).toContain(invite.url)
+    expect(invite.message.text).toContain('Test Admin')
+    expect(invite.participant.access).toBe('invited')
+    // The console never sees the secret again, only that an invite is out.
+    const listed = await get(`/api/projects/${projectId}`)
+    expect(JSON.stringify(listed)).not.toContain(code)
+    rajCode = (await invite_((await add('Raj', 'Sales')).participant.id)).code
   })
 
   it('creates a flow; names are unique per project, ignoring case', async () => {
@@ -130,6 +123,48 @@ describe('flows, capture requests, captures → MCP processing', () => {
     expect((await get(`/api/projects/${projectId}`)).flows).toMatchObject([
       { id: flowId, name: 'Add Customer', captureCount: 0, openRequestCount: 0 },
     ])
+  })
+
+  it('tags flows: trimmed, one of each, in the spelling the project already uses', async () => {
+    const tag = (id: string, tags: unknown) =>
+      app.request(`/api/flows/${id}`, {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json', cookie },
+        body: JSON.stringify({ tags }),
+      })
+    let res = await tag(flowId, ['  Billing ', 'month  end', 'billing', ''])
+    expect(res.status).toBe(200)
+    expect((await res.json()).flow.tags).toEqual(['Billing', 'month end'])
+    // A second flow reuses the project's spelling.
+    const other = (
+      await (
+        await app.request(
+          `/api/projects/${projectId}/flows`,
+          json({ name: 'Tag test' }, { cookie }),
+        )
+      ).json()
+    ).flow.id
+    res = await tag(other, ['BILLING', 'Customers'])
+    expect((await res.json()).flow.tags).toEqual(['Billing', 'Customers'])
+    const { flows } = await get(`/api/projects/${projectId}`)
+    expect(flows.map((f: { tags: string[] }) => f.tags)).toEqual([
+      ['Billing', 'month end'],
+      ['Billing', 'Customers'],
+    ])
+    expect(
+      (
+        await tag(
+          other,
+          Array.from({ length: 21 }, (_, i) => `t${i}`),
+        )
+      ).status,
+    ).toBe(400)
+    expect((await tag(other, 'Billing')).status).toBe(400)
+    // Renaming keeps the tags; then the test flow goes (it has no captures).
+    expect((await get(`/api/flows/${flowId}`)).flow.tags).toEqual(['Billing', 'month end'])
+    expect(
+      (await app.request(`/api/flows/${other}`, { method: 'DELETE', headers: { cookie } })).status,
+    ).toBe(200)
   })
 
   it('asks participants to capture a flow, once each', async () => {
@@ -352,6 +387,196 @@ describe('flows, capture requests, captures → MCP processing', () => {
     expect((await renamed.json()).flow.name).toBe('Add a customer')
   })
 
+  it('connect links work once, expire, and inviting again resets access', async () => {
+    const lee = (
+      await (
+        await app.request(
+          `/api/projects/${projectId}/participants`,
+          json({ name: 'Lee', email: 'lee@example.com' }, { cookie }),
+        )
+      ).json()
+    ).participant
+    expect(lee.email).toBe('lee@example.com')
+    const first = await invite_(lee.id)
+    // Opening the page doesn't use the link up: only ModCap's Connect does.
+    const page = await (await app.request(`/connect?code=${first.code}`)).text()
+    expect(page).toContain('Lee')
+    const linked = await app.request('/api/ext/link', json({ code: first.code }))
+    expect(linked.status).toBe(200)
+    const auth = { authorization: `Bearer ${(await linked.json()).token}` }
+    expect((await access(lee.id)).access).toBe('connected')
+    // Once only.
+    const again = await app.request('/api/ext/link', json({ code: first.code }))
+    expect(again.status).toBe(409)
+    expect((await again.json()).error).toContain('already used')
+    expect(await (await app.request(`/connect?code=${first.code}`)).text()).toContain(
+      'already used',
+    )
+    // Inviting again disconnects the current ModCap at once; the old link stays dead.
+    const second = await invite_(lee.id)
+    expect((await app.request('/api/ext/me', { headers: auth })).status).toBe(401)
+    expect((await access(lee.id)).access).toBe('invited')
+    expect((await app.request('/api/ext/link', json({ code: first.code }))).status).toBe(404)
+    // Links expire.
+    const { db, schema } = await import('../src/db/index.ts')
+    const { eq } = await import('drizzle-orm')
+    db.update(schema.participants)
+      .set({ inviteExpiresAt: new Date(Date.now() - 1000).toISOString() })
+      .where(eq(schema.participants.id, lee.id))
+      .run()
+    expect((await access(lee.id)).access).toBe('invite_expired')
+    const expired = await app.request('/api/ext/link', json({ code: second.code }))
+    expect(expired.status).toBe(410)
+    expect((await app.request('/api/ext/link', json({ code: 'mfinv_nope' }))).status).toBe(404)
+  })
+
+  it('emails invites when the server can send email, and falls back when it cannot', async () => {
+    const { setTestSender } = await import('../src/lib/email.ts')
+    const addP = async (body: object) =>
+      (
+        await (
+          await app.request(`/api/projects/${projectId}/participants`, json(body, { cookie }))
+        ).json()
+      ).participant
+    const ana = await addP({ name: 'Ana', email: 'ana@example.com' })
+    const ben = await addP({ name: 'Ben' })
+
+    // No SMTP: the admin sends it.
+    expect(await get('/api/email')).toEqual({ configured: false, problem: null })
+    expect((await invite_(ana.id)).email).toEqual({ status: 'not_configured' })
+
+    const sent: { to: string; from: string; subject: string; text: string }[] = []
+    setTestSender(async (m) => {
+      sent.push(m)
+    })
+    try {
+      expect(await get('/api/email')).toMatchObject({ configured: true })
+      const invite = await invite_(ana.id)
+      expect(invite.email).toEqual({ status: 'sent', to: 'ana@example.com' })
+      expect(invite.participant.inviteEmailedTo).toBe('ana@example.com')
+      expect(sent).toHaveLength(1)
+      expect(sent[0]).toMatchObject({ to: 'ana@example.com', subject: invite.message.subject })
+      expect(sent[0]?.text).toContain(invite.url)
+      expect(await access(ana.id)).toMatchObject({
+        access: 'invited',
+        inviteEmailedTo: 'ana@example.com',
+      })
+
+      // No address yet, then one added.
+      expect((await invite_(ben.id)).email).toEqual({ status: 'no_address' })
+      const patched = await app.request(`/api/participants/${ben.id}`, {
+        ...json({ email: 'ben@example.com', role: 'Billing' }, { cookie }),
+        method: 'PATCH',
+      })
+      expect((await patched.json()).participant).toMatchObject({
+        name: 'Ben',
+        role: 'Billing',
+        email: 'ben@example.com',
+      })
+      expect((await invite_(ben.id)).email).toEqual({ status: 'sent', to: 'ben@example.com' })
+      expect(
+        (
+          await app.request(`/api/participants/${ben.id}`, {
+            ...json({ email: 'not an email' }, { cookie }),
+            method: 'PATCH',
+          })
+        ).status,
+      ).toBe(400)
+
+      // The test email from Settings.
+      const test = await app.request(
+        '/api/admin/email/test',
+        json({ to: 'me@example.com' }, { cookie }),
+      )
+      expect(test.status).toBe(200)
+      expect(sent.at(-1)).toMatchObject({ to: 'me@example.com', subject: 'ModFactory test email' })
+
+      // The mail server refuses: the link still works, and the admin can send it.
+      setTestSender(async () => {
+        throw new Error('535 Authentication failed')
+      })
+      const failed = await invite_(ana.id)
+      expect(failed.email).toEqual({
+        status: 'failed',
+        to: 'ana@example.com',
+        error: '535 Authentication failed',
+      })
+      expect((await access(ana.id)).inviteEmailedTo).toBeNull()
+      expect((await app.request('/api/ext/link', json({ code: failed.code }))).status).toBe(200)
+      const badTest = await app.request(
+        '/api/admin/email/test',
+        json({ to: 'me@example.com' }, { cookie }),
+      )
+      expect(badTest.status).toBe(502)
+      expect((await badTest.json()).error).toContain('535 Authentication failed')
+    } finally {
+      setTestSender()
+    }
+  })
+
+  it('disables a participant without losing their captures, and enables them again', async () => {
+    const kim = (
+      await (
+        await app.request(
+          `/api/projects/${projectId}/participants`,
+          json({ name: 'Kim', role: 'Billing' }, { cookie }),
+        )
+      ).json()
+    ).participant
+    // A flow of its own, so the counts the later tests check stay the same.
+    const renew = (
+      await (
+        await app.request(
+          `/api/projects/${projectId}/flows`,
+          json({ name: 'Renew contract' }, { cookie }),
+        )
+      ).json()
+    ).flow.id
+    const { code: kimCode } = await invite_(kim.id)
+    const linked = await (await app.request('/api/ext/link', json({ code: kimCode }))).json()
+    const auth = { authorization: `Bearer ${linked.token}` }
+    const started = await (
+      await app.request('/api/ext/captures', json({ flowId: renew }, auth))
+    ).json()
+    await app.request(`/api/ext/captures/${started.captureId}/stop`, json({}, auth))
+    const ask = () =>
+      app.request(`/api/flows/${renew}/requests`, json({ participantIds: [kim.id] }, { cookie }))
+    expect((await (await ask()).json()).created).toBe(1)
+
+    expect(
+      (await app.request(`/api/participants/${kim.id}/disable`, json({}, { cookie }))).status,
+    ).toBe(200)
+    expect(await access(kim.id)).toMatchObject({
+      access: 'disabled',
+      disabledAt: expect.any(String),
+      linkedAt: null,
+    })
+    // ModCap stops, the link says why, open requests are cancelled, and no new ones.
+    expect((await app.request('/api/ext/requests', { headers: auth })).status).toBe(401)
+    expect(await (await app.request(`/connect?code=${kimCode}`)).text()).toContain('turned off')
+    const { requests } = await get(`/api/flows/${renew}`)
+    expect(
+      requests.filter((r: { participantId: string }) => r.participantId === kim.id),
+    ).toMatchObject([{ status: 'cancelled' }])
+    expect((await ask()).status).toBe(400)
+    expect(
+      (await app.request(`/api/participants/${kim.id}/invite`, json({}, { cookie }))).status,
+    ).toBe(409)
+    // Their capture stays.
+    const { captures } = await get(`/api/captures?participantId=${kim.id}`)
+    expect(captures).toMatchObject([{ id: started.captureId, participantName: 'Kim' }])
+
+    // Enabled, they start over with a new link.
+    expect(
+      (await app.request(`/api/participants/${kim.id}/enable`, json({}, { cookie }))).status,
+    ).toBe(200)
+    expect((await access(kim.id)).access).toBe('not_invited')
+    expect((await app.request('/api/ext/link', json({ code: kimCode }))).status).toBe(404)
+    const fresh = await invite_(kim.id)
+    expect((await app.request('/api/ext/link', json({ code: fresh.code }))).status).toBe(200)
+    expect((await (await ask()).json()).created).toBe(1)
+  })
+
   it('lists projects with their flow and capture counts', async () => {
     const { flows, captures } = await get(`/api/projects/${projectId}`)
     const { projects } = await get('/api/projects')
@@ -411,7 +636,9 @@ describe('flows, capture requests, captures → MCP processing', () => {
     const hello = await call('hello', {})
     expect(hello.data.hello).toContain('Test Admin')
     expect(hello.data.client).toBe('test-client 9.9')
-    expect(hello.data.captures.unprocessed).toBe(5)
+    const unprocessed = (await get('/api/captures?status=unprocessed')).captures.length
+    expect(unprocessed).toBeGreaterThan(0)
+    expect(hello.data.captures.unprocessed).toBe(unprocessed)
     const ob = await get('/api/onboarding')
     expect(ob.ai).toMatchObject({ client: 'test-client 9.9' })
     expect(ob.ai.lastUsedAt).toBeTruthy()
@@ -447,6 +674,17 @@ describe('flows, capture requests, captures → MCP processing', () => {
     expect(pain.data.id).toMatch(/^fnd_/)
     expect((await call('list_findings', { flowId })).data).toHaveLength(1)
 
+    // An admin's name for the capture survives the AI's processing title.
+    const rename = (name: unknown) =>
+      app.request(`/api/captures/${captureId}`, {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json', cookie },
+        body: JSON.stringify({ name }),
+      })
+    let renamed = await rename('  Bug:   save   reloads the list ')
+    expect(renamed.status).toBe(200)
+    expect((await renamed.json()).capture.name).toBe('Bug: save reloads the list')
+
     const done = await call('complete_processing', {
       captureId,
       model: 'Test Model',
@@ -454,84 +692,89 @@ describe('flows, capture requests, captures → MCP processing', () => {
       summary: 'Test.',
     })
     expect(done.data.processed).toContain('by Test Model, run by Test Admin')
+    expect((await get(`/api/captures/${captureId}`)).capture).toMatchObject({
+      name: 'Bug: save reloads the list',
+      title: 'Create invoice',
+    })
+    const listed = (await get(`/api/flows/${flowId}`)).captures
+    expect(listed.find((c: { id: string }) => c.id === captureId)).toMatchObject({
+      name: 'Bug: save reloads the list',
+    })
+    // Empty clears it; a missing name is refused.
+    renamed = await rename('   ')
+    expect((await renamed.json()).capture.name).toBeNull()
+    expect((await rename(undefined)).status).toBe(400)
     const flowsAfter = await get(`/api/flows?projectId=${projectId}`)
     expect(flowsAfter.flows.find((f: { id: string }) => f.id === flowId)).toMatchObject({
       processedCount: 1,
     })
   })
 
-  it('stores narration clips and returns transcript segments on the capture timeline', async () => {
+  it('never takes audio: only the transcript text of what participants said', async () => {
     const auth = ext()
     const start = await app.request(
       '/api/ext/captures',
       json({ flowId, startUrl: 'https://legacy.test/' }, auth),
     )
-    const voice = (await start.json()).captureId as string
-
-    // Transcription off: audio is still stored.
-    let res = await app.request(
-      `/api/ext/captures/${voice}/audio`,
-      json({ t: 4000, durationMs: 2000, wav: wav(2000) }, auth),
+    const captureId = (await start.json()).captureId as string
+    // ModCap transcribes on the participant's computer and sends the words.
+    const said = await app.request(
+      `/api/ext/captures/${captureId}/events`,
+      json(
+        {
+          fromSeq: 0,
+          events: [
+            { t: 900, tEnd: 2400, type: 'transcript', text: 'This is where I find invoices.' },
+          ],
+        },
+        auth,
+      ),
     )
-    expect(res.status).toBe(200)
-    expect(await res.json()).toMatchObject({ transcription: 'off', segments: [] })
-
-    setTranscriberForTests(async (pcm) => {
-      expect(pcm.length).toBe(32000)
-      return [{ start: 200, end: 1800, text: 'This tree view is where I find invoices.' }]
-    })
-    res = await app.request(
-      `/api/ext/captures/${voice}/audio`,
-      json({ t: 9000, durationMs: 2000, wav: wav(2000) }, auth),
+    expect(said.status).toBe(200)
+    // Recordings of a voice are refused, as events and as uploads.
+    const clip = await app.request(
+      `/api/ext/captures/${captureId}/events`,
+      json(
+        { fromSeq: 1, events: [{ t: 900, type: 'audio', blobId: 'x', durationMs: 1500 }] },
+        auth,
+      ),
     )
-    const body = await res.json()
-    expect(body).toMatchObject({
-      transcription: 'ok',
-      segments: [{ t: 9200, tEnd: 10800, text: 'This tree view is where I find invoices.' }],
-    })
-    const blob = await app.request(`/api/blobs/${body.blobId}`, { headers: { cookie } })
-    expect(blob.headers.get('content-type')).toBe('audio/wav')
-    expect(decodeWav(Buffer.from(await blob.arrayBuffer())).pcm.length).toBe(32000)
-    expect(blob.headers.get('accept-ranges')).toBe('bytes')
+    expect(clip.status).toBe(400)
+    const upload = await app.request(
+      `/api/ext/captures/${captureId}/audio`,
+      json({ t: 0, durationMs: 1000, wav: 'UklGRg==' }, auth),
+    )
+    expect(upload.status).toBe(404)
+    expect((await app.request('/api/ext/transcribe', json({ wav: 'UklGRg==' }, auth))).status).toBe(
+      404,
+    )
+    await app.request(`/api/ext/captures/${captureId}/stop`, json({}, auth))
 
-    // Ranges, so the browser's audio player can jump to a narration line.
-    const size = 44 + 32000 * 2
-    const part = await app.request(`/api/blobs/${body.blobId}`, {
-      headers: { cookie, range: 'bytes=100-199' },
-    })
-    expect(part.status).toBe(206)
-    expect(part.headers.get('content-range')).toBe(`bytes 100-199/${size}`)
-    expect((await part.arrayBuffer()).byteLength).toBe(100)
-    const tail = await app.request(`/api/blobs/${body.blobId}`, {
-      headers: { cookie, range: 'bytes=-10' },
-    })
-    expect(tail.headers.get('content-range')).toBe(`bytes ${size - 10}-${size - 1}/${size}`)
-    const open = await app.request(`/api/blobs/${body.blobId}`, {
-      headers: { cookie, range: `bytes=${size - 4}-` },
-    })
-    expect((await open.arrayBuffer()).byteLength).toBe(4)
-    const past = await app.request(`/api/blobs/${body.blobId}`, {
-      headers: { cookie, range: `bytes=${size}-` },
-    })
-    expect(past.status).toBe(416)
-
-    const test = await app.request('/api/ext/transcribe', json({ wav: wav(2000) }, auth))
-    expect(await test.json()).toEqual({
-      transcription: 'ok',
-      text: 'This tree view is where I find invoices.',
-    })
-    setTranscriberForTests(null)
-
-    // Not garbage.
-    expect(
-      (
-        await app.request(
-          `/api/ext/captures/${voice}/audio`,
-          json({ t: 0, durationMs: 1, wav: 'AAAA' }, auth),
-        )
-      ).status,
-    ).toBe(400)
-    await app.request(`/api/ext/captures/${voice}/stop`, json({}, auth))
+    // Voice stored by older servers is deleted at startup: the file, its row and its event.
+    const { db, schema } = await import('../src/db/index.ts')
+    const { config } = await import('../src/config.ts')
+    const { deleteVoiceRecordings } = await import('../src/domain.ts')
+    const { eq } = await import('drizzle-orm')
+    const rel = path.join(captureId, 'blb_old.wav')
+    const abs = path.join(config.dataDir, 'blobs', rel)
+    fs.mkdirSync(path.dirname(abs), { recursive: true })
+    fs.writeFileSync(abs, 'RIFF')
+    db.insert(schema.blobs)
+      .values({ id: 'blb_old', captureId, mime: 'audio/wav', bytes: 4, path: rel })
+      .run()
+    db.insert(schema.captureEvents)
+      .values({ captureId, seq: 99, t: 900, type: 'audio', payload: { type: 'audio', t: 900 } })
+      .run()
+    expect(deleteVoiceRecordings()).toBe(1)
+    expect(fs.existsSync(abs)).toBe(false)
+    expect(db.select().from(schema.blobs).where(eq(schema.blobs.id, 'blb_old')).all()).toEqual([])
+    const left = db
+      .select()
+      .from(schema.captureEvents)
+      .where(eq(schema.captureEvents.captureId, captureId))
+      .all()
+    expect(left.map((e) => e.type)).toEqual(['transcript'])
+    expect(deleteVoiceRecordings()).toBe(0)
   })
 
   it('danger zone: guards, then deletes project data, then resets everything', async () => {

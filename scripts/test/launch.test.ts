@@ -30,11 +30,11 @@ describe('updateEnvFile', () => {
     const file = path.join(tmp(), '.env')
     fs.writeFileSync(
       file,
-      '# mine\nMODFACTORY_PORT=6633\nMODFACTORY_TRANSCRIBE=0\n# MODFACTORY_DATA_DIR=~/x\n',
+      '# mine\nMODFACTORY_PORT=6633\nMODFACTORY_LOG=0\n# MODFACTORY_DATA_DIR=~/x\n',
     )
     updateEnvFile(file, { MODFACTORY_PORT: '6640', MODFACTORY_DATA_DIR: './.modfactory' })
     expect(fs.readFileSync(file, 'utf8')).toBe(
-      '# mine\nMODFACTORY_PORT=6640\nMODFACTORY_TRANSCRIBE=0\n# MODFACTORY_DATA_DIR=~/x\nMODFACTORY_DATA_DIR=./.modfactory\n',
+      '# mine\nMODFACTORY_PORT=6640\nMODFACTORY_LOG=0\n# MODFACTORY_DATA_DIR=~/x\nMODFACTORY_DATA_DIR=./.modfactory\n',
     )
   })
 

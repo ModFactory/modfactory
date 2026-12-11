@@ -9,8 +9,13 @@ import { CapturePage } from './pages/Capture.tsx'
 import { ConnectAi } from './pages/ConnectAi.tsx'
 import { FlowPage } from './pages/Flow.tsx'
 import { NotFound } from './pages/NotFound.tsx'
-import { ProjectPage } from './pages/Project.tsx'
-import { ProjectsPage } from './pages/Projects.tsx'
+import {
+  ProjectCapturesPage,
+  ProjectFlowsPage,
+  ProjectIndex,
+  ProjectParticipantsPage,
+} from './pages/Project.tsx'
+import { Home, ProjectsPage } from './pages/Projects.tsx'
 import { SettingsPage } from './pages/Settings.tsx'
 import { AdminStep, WelcomePage } from './pages/Welcome.tsx'
 
@@ -20,16 +25,30 @@ const router = createBrowserRouter([
   {
     element: <Shell />,
     children: [
-      { index: true, element: <ProjectsPage /> },
-      { path: 'projects/:projectId', element: <ProjectPage /> },
-      { path: 'flows/:flowId', element: <FlowPage /> },
+      { index: true, element: <Home /> },
+      { path: 'projects', element: <ProjectsPage /> },
+      { path: 'projects/:projectId', element: <ProjectIndex /> },
+      // The flows screens lay out their own columns (the flow list, then the page).
+      {
+        path: 'projects/:projectId/flows',
+        element: <ProjectFlowsPage />,
+        handle: { fullBleed: true } satisfies RouteHandle,
+      },
+      { path: 'projects/:projectId/captures', element: <ProjectCapturesPage /> },
+      { path: 'projects/:projectId/participants', element: <ProjectParticipantsPage /> },
+      {
+        path: 'flows/:flowId',
+        element: <FlowPage />,
+        handle: { fullBleed: true } satisfies RouteHandle,
+      },
       {
         path: 'captures/:captureId',
         element: <CapturePage />,
         handle: { fullBleed: true } satisfies RouteHandle,
       },
       { path: 'connect-ai', element: <ConnectAi /> },
-      { path: 'settings', element: <SettingsPage /> },
+      { path: 'settings', element: <SettingsPage section="general" /> },
+      { path: 'settings/data', element: <SettingsPage section="data" /> },
       { path: '*', element: <NotFound /> },
     ],
   },

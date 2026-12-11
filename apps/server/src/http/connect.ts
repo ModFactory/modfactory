@@ -1,5 +1,5 @@
 /**
- * /connect?code=482913 — one-click ModCap setup.
+ * /connect?code=mfinv_… — one-click ModCap setup from a participant's one-time connect link.
  *
  * The page carries its config in <meta name="modfactory-config">. ModCap's content
  * script spots the tag, says hello, and on "Connect" asks the user to confirm in an
@@ -19,7 +19,9 @@ export const connect = new Hono()
 
 connect.get('/', (c) => {
   const code = c.req.query('code')?.trim()
-  const participant = code ? domain.findParticipantByCode(code) : undefined
+  // Looking doesn't use the link up: only ModCap's Connect does, so email scanners can't.
+  const invite = code ? domain.findInvite(code) : undefined
+  const participant = invite?.state === 'ok' ? invite.participant : undefined
   const project = participant ? domain.getProject(participant.projectId) : undefined
 
   const cfg: ConnectConfig = {
@@ -28,7 +30,8 @@ connect.get('/', (c) => {
     ...(project && { project: { id: project.id, name: project.name } }),
     ...(participant && {
       participant: { name: participant.name, role: participant.role },
-      code: participant.code,
+      // The link's own secret: ModCap sends it back once, when the participant clicks Connect.
+      code,
     }),
   }
   const installUrl = config.modcapInstallUrl
@@ -66,7 +69,7 @@ connect.get('/', (c) => {
   ${
     participant && project
       ? html`<div class="who"><strong>${participant.name}</strong>${participant.role ? html` · ${participant.role}` : ''}<br /><span class="muted">${project.name}</span></div>`
-      : html`<p class="who">${code ? 'That code was not found. Ask your ModFactory admin for a new link.' : 'No participant code in this link.'}</p>`
+      : html`<p class="who">${!invite ? 'This link is incomplete. Ask your ModFactory admin for a new one.' : invite.state === 'ok' ? '' : domain.INVITE_PROBLEM[invite.state][0]}</p>`
   }
   <div id="status" class="status"><span class="dot"></span><span id="status-text">Looking for ModCap…</span></div>
   <button id="connect" hidden ${participant ? '' : 'disabled'}>Connect</button>
@@ -99,7 +102,10 @@ connect.get('/', (c) => {
     if (e.data.type === MSG.hello) {
       detected = true;
       $('status').className = 'status ok';
-      $('status-text').textContent = 'ModCap ' + e.data.version + ' detected' + (e.data.linked ? ' (already linked: connecting again will relink it)' : '');
+      // ModCap 0.4 keeps every project it is invited to; older versions hold one link.
+      const [major, minor] = String(e.data.version).split('.').map(Number);
+      const keepsSeveral = major > 0 || minor >= 4;
+      $('status-text').textContent = 'ModCap ' + e.data.version + ' detected' + (e.data.linked ? (keepsSeveral ? ' (linked to another project: connecting adds this one)' : ' (already linked: connecting again will relink it)') : '');
       $('connect').hidden = false;
       $('install').hidden = true;
     }

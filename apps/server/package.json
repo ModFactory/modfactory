@@ -18,19 +18,20 @@
   "dependencies": {
     "@hono/node-server": "^2.1.11",
     "@hono/zod-validator": "^0.9.1",
-    "@huggingface/transformers": "^4.3.2",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "better-sqlite3": "^13.2.0",
     "drizzle-orm": "^0.45.4",
     "hono": "^4.13.23",
     "jsdom": "^31.0.1",
     "mermaid": "^11.17.2",
+    "nodemailer": "^10.6.6",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@modfactory/shared": "*",
     "@types/better-sqlite3": "^9.6.0",
     "@types/jsdom": "^30.0.0",
+    "@types/nodemailer": "^8.0.2",
     "drizzle-kit": "^0.31.11",
     "tsup": "^9.0.0",
     "tsx": "^4.23.15"

@@ -9,10 +9,11 @@ import { fileURLToPath } from 'node:url'
  * diagrams without recording a real session. It's filed under the flow "Move a player to
  * another team" (made if the project doesn't have it), or the flow named with --flow.
  *
- *   node scripts/demo-session.mjs --code 482913 [--flow "Move a player"] [--server http://localhost:6633]
+ *   node scripts/demo-session.mjs --link "http://localhost:6633/connect?code=mfinv_…" [--flow "Move a player"]
  *
- * The code is a participant's 6-digit code from the console (project → Add participant).
- * Linking takes over that participant's ModCap link, so add a participant just for demos.
+ * The link is a participant's connect link from the console (Participants → Invite → Copy link
+ * only). It works once and takes over that participant's ModCap access, so add a participant
+ * just for demos and invite them again for each run.
  * Also imported by the server tests, so the demo and the tests use the same capture.
  */
 
@@ -192,11 +193,12 @@ async function main() {
     const i = process.argv.indexOf(`--${name}`)
     return i > 0 ? process.argv[i + 1] : undefined
   }
-  const server = (arg('server') ?? 'http://localhost:6633').replace(/\/$/, '')
-  const code = arg('code')
+  const link = arg('link') ? new URL(arg('link')) : undefined
+  const server = (link?.origin ?? arg('server') ?? 'http://localhost:6633').replace(/\/$/, '')
+  const code = link?.searchParams.get('code') ?? arg('code')
   if (!code) {
     console.error(
-      'Usage: node scripts/demo-session.mjs --code <participant code> [--flow NAME] [--server URL]',
+      'Usage: node scripts/demo-session.mjs --link <connect link from the console> [--flow NAME]',
     )
     process.exit(1)
   }

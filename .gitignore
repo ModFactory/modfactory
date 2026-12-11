@@ -14,3 +14,6 @@ coverage/
 *.log
 .idea/
 apps/modcap/*.zip
+
+# Whisper model ModCap ships, fetched by apps/modcap/scripts/fetch-model.mjs
+apps/modcap/public/models/

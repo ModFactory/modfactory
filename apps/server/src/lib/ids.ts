@@ -1,5 +1,5 @@
-import { randomBytes, randomInt } from 'node:crypto'
-import { type IdPrefix, PARTICIPANT_CODE_LENGTH } from '@modfactory/shared'
+import { randomBytes } from 'node:crypto'
+import type { IdPrefix } from '@modfactory/shared'
 
 const ALPHABET = '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ'
 
@@ -14,8 +14,4 @@ function base62(bytes: number): string {
 export const newId = (prefix: IdPrefix) => `${prefix}_${base62(14)}`
 
 /** Secret bearer tokens. The prefix makes them greppable by secret scanners. */
-export const newSecret = (kind: 'mcp' | 'ext' | 'ses') => `mf${kind}_${base62(32)}`
-
-/** Short numeric participant code, e.g. 482913. */
-export const newParticipantCode = () =>
-  Array.from({ length: PARTICIPANT_CODE_LENGTH }, () => randomInt(10)).join('')
+export const newSecret = (kind: 'mcp' | 'ext' | 'ses' | 'inv') => `mf${kind}_${base62(32)}`

@@ -12,7 +12,7 @@
 
 A business user does their real work in a legacy web app and talks out loud while they do it. **ModCap**, a Chrome extension, records every screen, click, API call and payload, lined up with what they said. ModFactory stores it and serves it over **MCP**, so the AI you already use (Claude Code, Codex, Copilot) does the analysis with your model and your tokens, and writes structured results back for the whole team.
 
-No API keys, ever. ModFactory has no AI of its own: your AI connects in. Voice is transcribed locally on your ModFactory server.
+No API keys, ever. ModFactory has no AI of its own: your AI connects in. ModCap writes out what people say on their own computer and sends only the words: no voice is ever sent or stored.
 
 ## Get started
 
@@ -44,11 +44,9 @@ npm start
   Console   http://localhost:6633
   MCP       http://localhost:6633/mcp
   Data      ~/.modfactory/modfactory.db
-
-  Voice     transcribing locally with onnx-community/whisper-base.en
 ```
 
-Your browser opens <http://localhost:6633>. If it doesn't, open it yourself. The first start downloads the speech model (about 80 MB), once.
+Your browser opens <http://localhost:6633>. If it doesn't, open it yourself.
 
 `npm start` asks before it starts only if there's a choice to make:
 
@@ -92,7 +90,7 @@ A **flow** is a business task, such as _Add Customer_. A **capture** is one pers
 
 The red bar shows **🎙 Hearing you** while your voice is coming through. If it says your voice isn't being recorded, click **Fix**.
 
-To ask other people to capture a flow, open the project in the console, create the flow, and click **Ask to capture** with the participants picked. Their ModCap shows a red number on its toolbar icon and opens a window with your request. You see each request's status on the flow's page.
+To ask other people to capture a flow, pick the project in the console, create the flow under **Flows**, and click **Ask to capture** with the participants picked. Their ModCap shows a red number on its toolbar icon and opens a window with your request. You see each request's status on the flow's page.
 
 ### 5. Put your AI to work
 
@@ -113,10 +111,10 @@ Results show up on the capture's page in the console, credited to you and your m
 | Stop it                      | `Ctrl+C` in that terminal                                                                                                                                                                               |
 | Update to the latest version | `git pull`, `npm install`, `npm start`. Then update ModCap (below).                                                                                                                                     |
 | Update ModCap                | Download `http://localhost:6633/downloads/modcap.zip`, unzip it **over the folder you loaded before**, then click reload on ModCap in `chrome://extensions`. Removing and re-adding it would unlink it. |
-| Reconnect your AI            | Console → **Connect your AI**, or **Setup guide** in the sidebar                                                                                                                                        |
-| Start over                   | Console → **Settings → Danger zone → Reset ModFactory**. Then remove ModCap from Chrome.                                                                                                                |
+| Reconnect your AI            | Console → your name at the bottom of the sidebar → **Connect your AI**, or **Help → Setup guide**                                                                                                       |
+| Start over                   | Console → **Settings → Data → Reset ModFactory**. Then remove ModCap from Chrome.                                                                                                                       |
 
-Your data lives in `~/.modfactory`: the database, screenshots, voice clips and the speech model. An install you started separately keeps its data in `.modfactory` inside its own folder, so deleting that folder deletes its data.
+Your data lives in `~/.modfactory`: the database and screenshots. An install you started separately keeps its data in `.modfactory` inside its own folder, so deleting that folder deletes its data.
 
 ## Troubleshooting
 
@@ -130,33 +128,33 @@ Your data lives in `~/.modfactory`: the database, screenshots, voice clips and t
 
 **Port 6633 is taken**: `npm start` offers the next free port and remembers it in `.env`. To pick one yourself, set `MODFACTORY_PORT` in `.env`. Avoid 6665 to 6669 and 6697: Chrome refuses to connect to them.
 
-**ModCap records into the wrong ModFactory**: ModCap connects to one ModFactory at a time. Open the console of the one you want and connect ModCap again from the participant's page.
-
-**Transcription is slow or inaccurate**: try `MODFACTORY_WHISPER_MODEL=onnx-community/whisper-small.en` for accuracy, or `onnx-community/whisper-base` for languages other than English.
+**ModCap records into the wrong ModFactory**: ModCap connects to one ModFactory at a time. Open the console of the one you want, go to **Participants**, click **Invite again** for that participant and open the new link.
 
 ## Configuration
 
 Everything is optional. Put them in `.env` in the repo folder (see [.env.example](.env.example)), or set them as environment variables, which win over `.env`. `npm start` writes `MODFACTORY_PORT` and `MODFACTORY_DATA_DIR` there when you answer its questions.
 
-| Variable                   | Default                          | What it does                                                   |
-| -------------------------- | -------------------------------- | -------------------------------------------------------------- |
-| `MODFACTORY_PORT`          | `6633`                           | Port to listen on                                              |
-| `MODFACTORY_HOST`          | `127.0.0.1`                      | Use `0.0.0.0` to let other machines reach a shared server      |
-| `MODFACTORY_PUBLIC_URL`    | `http://localhost:<port>`        | The address participants' browsers and AI clients use          |
-| `MODFACTORY_DATA_DIR`      | `~/.modfactory`                  | Where data is stored. Relative paths start at the repo folder. |
-| `MODFACTORY_OPEN`          | `1`                              | `0` stops `npm start` from opening the browser                 |
-| `MODFACTORY_TRANSCRIBE`    | `1`                              | `0` turns off speech-to-text. Voice clips are still saved.     |
-| `MODFACTORY_WHISPER_MODEL` | `onnx-community/whisper-base.en` | The local speech model                                         |
+| Variable                | Default                   | What it does                                                                                                                                |
+| ----------------------- | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `MODFACTORY_PORT`       | `6633`                    | Port to listen on                                                                                                                           |
+| `MODFACTORY_HOST`       | `127.0.0.1`               | Use `0.0.0.0` to let other machines reach a shared server                                                                                   |
+| `MODFACTORY_PUBLIC_URL` | `http://localhost:<port>` | The address participants' browsers and AI clients use                                                                                       |
+| `MODFACTORY_DATA_DIR`   | `~/.modfactory`           | Where data is stored. Relative paths start at the repo folder.                                                                              |
+| `MODFACTORY_OPEN`       | `1`                       | `0` stops `npm start` from opening the browser                                                                                              |
+| `MODFACTORY_SMTP_URL`   | none                      | Emails participants their invites, e.g. `smtps://user:password@smtp.example.com:465`. Unset, the console shows each invite for you to send. |
+| `MODFACTORY_EMAIL_FROM` | none                      | The sender of invite emails, e.g. `"ModFactory <modfactory@example.com>"`. Needed with SMTP.                                                |
+
+**Sending invites by email** works with any mail service that offers SMTP. With [Resend](https://resend.com), verify a sending domain there, create an API key, and set `MODFACTORY_SMTP_URL=smtps://resend:<API key>@smtp.resend.com:465` and a `MODFACTORY_EMAIL_FROM` on that domain. Restart ModFactory, then use **Settings → General → Send test email** to check it. If a password has characters such as `@`, `:` or `/`, percent-encode them (`@` is `%40`).
 
 ## What's in the box
 
-|                                        |                                                                                                               |
-| -------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| [`apps/server`](apps/server)           | The ModFactory server: REST API, MCP server at `/mcp`, local transcription, live updates. SQLite, zero setup. |
-| [`apps/console`](apps/console)         | The admin console and setup wizard: projects, participants, flows, captures, findings, settings.              |
-| [`apps/modcap`](apps/modcap)           | **ModCap**, the Chrome extension that records.                                                                |
-| [`packages/shared`](packages/shared)   | Schemas and protocol shared by everything above.                                                              |
-| [`packages/modspec`](packages/modspec) | **ModSpec**, reserved for future spec tooling.                                                                |
+|                                        |                                                                                                  |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| [`apps/server`](apps/server)           | The ModFactory server: REST API, MCP server at `/mcp`, live updates. SQLite, zero setup.         |
+| [`apps/console`](apps/console)         | The admin console and setup wizard: projects, participants, flows, captures, findings, settings. |
+| [`apps/modcap`](apps/modcap)           | **ModCap**, the Chrome extension that records.                                                   |
+| [`packages/shared`](packages/shared)   | Schemas and protocol shared by everything above.                                                 |
+| [`packages/modspec`](packages/modspec) | **ModSpec**, reserved for future spec tooling.                                                   |
 
 ## Development
 

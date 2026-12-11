@@ -11,9 +11,9 @@ import { db, now, schema } from '../db/index.ts'
 import * as domain from '../domain.ts'
 import { bus } from '../lib/bus.ts'
 import { hashPassword, hashToken, verifyPassword } from '../lib/crypto.ts'
+import { emailStatus } from '../lib/email.ts'
 import { newId, newSecret } from '../lib/ids.ts'
 import { findModcapBuild } from '../lib/modcap.ts'
-import { transcriberStatus } from '../lib/transcribe.ts'
 import { VERSION } from '../version.ts'
 import {
   type Env,
@@ -49,7 +49,6 @@ api.get('/info', (c) => {
       downloadUrl: build?.zipPath ? '/downloads/modcap.zip' : null,
       storeUrl: config.modcapInstallUrl || null,
     },
-    transcription: transcriberStatus(),
   })
 })
 
@@ -168,6 +167,8 @@ api.post('/projects/:id/flows', zValidator('json', FlowInput), (c) => {
   return c.json({ flow }, 201)
 })
 
+const Email = z.email().trim().max(320)
+
 api.post(
   '/projects/:id/participants',
   zValidator(
@@ -175,30 +176,47 @@ api.post(
     z.object({
       name: z.string().trim().min(1).max(200),
       role: z.string().trim().max(200).optional(),
+      email: Email.optional().or(z.literal('')),
     }),
   ),
   (c) => {
     const participant = domain.createParticipant(c.req.param('id'), c.req.valid('json'))
-    return c.json(
-      { participant, connectUrl: `${config.publicUrl}/connect?code=${participant.code}` },
-      201,
-    )
+    return c.json({ participant }, 201)
   },
 )
 
-api.delete('/participants/:id', (c) => {
-  db.delete(schema.participants)
-    .where(eq(schema.participants.id, c.req.param('id')))
-    .run()
+/**
+ * A new one-time connect link, and the invite message to send with it. Replaces any earlier
+ * link and disconnects their current ModCap.
+ */
+api.post('/participants/:id/invite', async (c) =>
+  c.json(await domain.sendInvite(c.req.param('id'), actorOf(c.get('user')))),
+)
+
+api.patch(
+  '/participants/:id',
+  zValidator(
+    'json',
+    z.object({
+      name: z.string().trim().min(1).max(200).optional(),
+      role: z.string().trim().max(200).nullable().optional(),
+      email: Email.nullable().optional().or(z.literal('')),
+    }),
+  ),
+  (c) => c.json({ participant: domain.updateParticipant(c.req.param('id'), c.req.valid('json')) }),
+)
+
+/** Whether invites go out by email. Never the SMTP address: it holds a password. */
+api.get('/email', (c) => c.json(emailStatus()))
+
+/** Participants are disabled, not deleted, so their captures and findings stay. */
+api.post('/participants/:id/disable', (c) => {
+  domain.disableParticipant(c.req.param('id'))
   return c.json({ ok: true })
 })
 
-/** Unlink: the extension's token stops working and the participant must re-enter their code. */
-api.post('/participants/:id/unlink', (c) => {
-  db.update(schema.participants)
-    .set({ extTokenHash: null, linkedAt: null })
-    .where(eq(schema.participants.id, c.req.param('id')))
-    .run()
+api.post('/participants/:id/enable', (c) => {
+  domain.enableParticipant(c.req.param('id'))
   return c.json({ ok: true })
 })
 
@@ -216,7 +234,12 @@ api.get('/flows/:id', (c) => {
   })
 })
 
-api.patch('/flows/:id', zValidator('json', FlowInput.partial()), (c) =>
+const FlowUpdate = FlowInput.partial().extend({
+  /** The flow's whole tag list (replaces it). Normalized and deduplicated by the domain. */
+  tags: z.array(z.string().max(200)).max(100).optional(),
+})
+
+api.patch('/flows/:id', zValidator('json', FlowUpdate), (c) =>
   c.json({ flow: domain.updateFlow(c.req.param('id'), c.req.valid('json')) }),
 )
 
@@ -254,6 +277,7 @@ api.get(
     z.object({
       projectId: z.string().optional(),
       flowId: z.string().optional(),
+      participantId: z.string().optional(),
       status: CaptureStatus.optional(),
     }),
   ),
@@ -264,6 +288,13 @@ api.get('/captures/:id', (c) => {
   const capture = domain.getCapture(c.req.param('id'))
   return c.json({ capture, findings: domain.listFindings({ captureId: capture.id }) })
 })
+
+/** Name a capture (an exception case, a bug demo), or clear its name with null or "". */
+api.patch(
+  '/captures/:id',
+  zValidator('json', z.object({ name: z.string().max(500).nullable() })),
+  (c) => c.json({ capture: domain.renameCapture(c.req.param('id'), c.req.valid('json').name) }),
+)
 
 /** File a capture under another flow of the same project. */
 api.post('/captures/:id/move', zValidator('json', z.object({ flowId: z.string() })), (c) =>
@@ -307,24 +338,9 @@ api.get(
 
 api.get('/blobs/:id', (c) => {
   const blob = domain.getBlob(c.req.param('id'))
-  const body = fs.readFileSync(blob.absPath)
-  const headers = {
+  return c.body(fs.readFileSync(blob.absPath), 200, {
     'content-type': blob.mime,
     'cache-control': 'private, max-age=31536000, immutable',
-    // Voice clips: browsers only let you jump around in audio when the server serves ranges.
-    'accept-ranges': 'bytes',
-  }
-  const range = /^bytes=(\d*)-(\d*)$/.exec(c.req.header('range') ?? '')
-  if (!range) return c.body(body, 200, headers)
-  const size = body.length
-  // "bytes=100-199", "bytes=100-" (to the end) or "bytes=-500" (the last 500 bytes).
-  const start = range[1] ? Number(range[1]) : Math.max(0, size - Number(range[2] || 0))
-  const end = range[1] && range[2] ? Math.min(Number(range[2]), size - 1) : size - 1
-  if (start > end || start >= size)
-    return c.body(null, 416, { ...headers, 'content-range': `bytes */${size}` })
-  return c.body(body.subarray(start, end + 1), 206, {
-    ...headers,
-    'content-range': `bytes ${start}-${end}/${size}`,
   })
 })
 
@@ -343,6 +359,11 @@ const requireOwner: MiddlewareHandler<Env> = async (c, next) => {
 api.use('/admin/*', requireOwner)
 
 api.get('/admin/storage', (c) => c.json(domain.storageSummary()))
+
+api.post('/admin/email/test', zValidator('json', z.object({ to: Email })), async (c) => {
+  await domain.sendTestEmail(c.req.valid('json').to)
+  return c.json({ ok: true })
+})
 
 const ResetRequest = z.object({
   scope: z.enum(['project-data', 'everything']),

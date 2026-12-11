@@ -3,10 +3,8 @@
  * (default: the system's), watch a live level, and test transcription end to end.
  */
 import '@/lib/ui.css'
-import { api } from '@/lib/api'
 import {
   audioConstraints,
-  encodeWav,
   getMic,
   pcmFrames,
   queryMicPermission,
@@ -14,7 +12,7 @@ import {
   Segmenter,
   updateMic,
 } from '@/lib/mic'
-import { getLink } from '@/lib/storage'
+import { createTranscriber } from '@/lib/transcribe'
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
 
@@ -142,16 +140,6 @@ async function test() {
       pcm.set(f, off)
       off += f.length
     }
-    const link = await getLink()
-    if (!link.token) {
-      message(
-        'test-error',
-        heardSomething
-          ? 'Your microphone works. Link ModCap to ModFactory to test the transcription too.'
-          : "ModCap didn't hear anything. Check the microphone above.",
-      )
-      return
-    }
     // Run the same speech detection a recording uses: the test only passes if a recording
     // would pick this voice up too.
     let detected = false
@@ -161,13 +149,15 @@ async function test() {
     for (const f of frames) seg.push(f)
     seg.flush()
     const level = seg.stats().peak
-    const res = await api.transcribeTest(link.serverUrl, link.token, encodeWav(pcm))
-    if (res.transcription === 'off') {
-      message(
-        'test-error',
-        'Your microphone works, but this ModFactory server has transcription turned off.',
-      )
-    } else if (!res.text) {
+    // The same speech recognition a recording uses, on this computer.
+    btn.textContent = 'Writing out what you said…'
+    const words = createTranscriber()
+    const text = await words
+      .transcribe(pcm)
+      .then((segments) => segments.map((s) => s.text).join(' '))
+      .finally(() => words.dispose())
+    const res = { text }
+    if (!res.text) {
       message('test-error', "Didn't catch any words. Try again, a little closer to the microphone.")
     } else if (!detected) {
       message(

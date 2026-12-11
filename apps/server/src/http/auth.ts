@@ -105,7 +105,9 @@ export const requireParticipant: MiddlewareHandler<Env> = async (c, next) => {
     .get()
   if (!participant)
     return c.json(
-      { error: 'This extension is not linked. Enter your participant code again.' },
+      {
+        error: 'This extension is not linked. Open a new connect link from your ModFactory admin.',
+      },
       401,
     )
   db.update(schema.participants)

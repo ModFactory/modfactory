@@ -11,6 +11,16 @@ export function timeAgo(iso: string | null | undefined): string {
   return new Date(iso).toLocaleDateString()
 }
 
+/** "in 5 days", "in 3 hours": how long until a time in the future. */
+export function timeUntil(iso: string | null | undefined): string {
+  if (!iso) return '—'
+  const diff = (new Date(iso).getTime() - Date.now()) / 1000
+  if (diff <= 0) return 'now'
+  if (diff < 3600) return rtf.format(Math.max(1, Math.round(diff / 60)), 'minute')
+  if (diff < 86400) return rtf.format(Math.round(diff / 3600), 'hour')
+  return rtf.format(Math.round(diff / 86400), 'day')
+}
+
 export function dateTime(iso: string | null | undefined): string {
   if (!iso) return '—'
   const d = new Date(iso)

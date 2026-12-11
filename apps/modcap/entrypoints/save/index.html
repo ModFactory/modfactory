@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Save recording · ModCap</title>
+  </head>
+  <body>
+    <main class="page">
+      <header>
+        <img src="/icon/48.png" alt="" />
+        <h1>Save your recording</h1>
+      </header>
+
+      <p class="error" id="missing" hidden>This recording is no longer in ModCap: it was already saved, or discarded.</p>
+
+      <div id="body" hidden>
+        <div class="card">
+          <strong id="name"></strong>
+          <div class="muted small" id="when"></div>
+          <div class="small" id="counts" style="margin-top: 6px"></div>
+        </div>
+
+        <div id="choose">
+          <p class="small">ModCap saves it as a new folder with:</p>
+          <ul class="tips">
+            <li><strong>index.html</strong>: open it in any browser to step through the recording</li>
+            <li><strong>capture.json</strong>: every event, for scripts and AI tools</li>
+            <li><strong>screenshots</strong>: PNG files</li>
+            <li>what you said, written out, on the timeline</li>
+          </ul>
+          <p class="muted small" id="folder-note"></p>
+          <button id="save" type="button">Choose a folder and save</button>
+          <button id="other" type="button" class="secondary" hidden>Choose another folder</button>
+        </div>
+
+        <p class="small" id="progress" hidden></p>
+
+        <div id="done" class="card done" hidden>
+          <strong>Saved</strong>
+          <p class="small" style="margin: 6px 0 0" id="done-text"></p>
+          <p class="muted small" style="margin: 6px 0 0">ModCap no longer keeps a copy: the folder is the recording now.</p>
+          <button id="close" type="button">Close</button>
+        </div>
+
+        <p class="error" id="error" hidden></p>
+        <div class="footer"><button id="discard" type="button" class="link">Discard this recording</button></div>
+      </div>
+    </main>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

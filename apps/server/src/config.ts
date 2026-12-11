@@ -44,6 +44,13 @@ export const config = {
   modcapDir: process.env.MODFACTORY_MODCAP_DIR,
   /** Chrome Web Store (or other) install URL for ModCap. Empty until it is published. */
   modcapInstallUrl: process.env.MODFACTORY_MODCAP_INSTALL_URL ?? '',
+  /**
+   * Where invite emails go out, e.g. smtps://resend:re_KEY@smtp.resend.com:465. Empty: the
+   * console shows each invite for the admin to send themselves. Holds a password: never log it.
+   */
+  smtpUrl: process.env.MODFACTORY_SMTP_URL ?? '',
+  /** The From of invite emails, e.g. "ModFactory <modfactory@example.com>". */
+  emailFrom: process.env.MODFACTORY_EMAIL_FROM ?? '',
   openBrowser: process.env.MODFACTORY_OPEN !== '0' && process.env.NODE_ENV !== 'development',
   sessionTtlDays: 30,
 } as const

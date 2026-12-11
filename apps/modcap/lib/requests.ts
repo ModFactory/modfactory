@@ -1,6 +1,5 @@
 /** The participant's capture requests, as the popup and the request window list them. */
-import type { ExtRequest } from '@modfactory/shared'
-import { type Result, sendToBackground } from './messages'
+import { type LinkedRequest, type Result, sendToBackground } from './messages'
 
 const ago = (iso: string) => {
   const min = Math.round((Date.now() - new Date(iso).getTime()) / 60_000)
@@ -28,9 +27,11 @@ function el<K extends keyof HTMLElementTagNameMap>(
  */
 export function renderRequests(
   list: HTMLElement,
-  requests: ExtRequest[],
+  requests: LinkedRequest[],
   opts: { onStarted: () => void; onError: (message: string | null) => void },
 ) {
+  // Linked to several projects: say which one asked.
+  const showProject = new Set(requests.map((r) => r.linkKey)).size > 1
   // Re-rendering every second would eat clicks: only rebuild when the list changed.
   const key = requests.map((r) => `${r.id}:${r.status}`).join(',')
   if (list.dataset.key === key) return
@@ -50,7 +51,7 @@ export function renderRequests(
         opts.onError(null)
         const res = await sendToBackground<Result>({
           type: 'startCapture',
-          target: { requestId: r.id },
+          target: { linkKey: r.linkKey, requestId: r.id },
         })
         if (res.ok) return opts.onStarted()
         start.disabled = decline.disabled = false
@@ -61,13 +62,20 @@ export function renderRequests(
         if (!confirm(`Decline capturing "${r.flow.name}"? Your admin will see that you declined.`))
           return
         start.disabled = decline.disabled = true
-        const res = await sendToBackground<Result>({ type: 'declineRequest', requestId: r.id })
+        const res = await sendToBackground<Result>({
+          type: 'declineRequest',
+          linkKey: r.linkKey,
+          requestId: r.id,
+        })
         start.disabled = decline.disabled = false
         opts.onError(res.ok ? null : res.error)
       })
       return el(
         'div',
         { className: 'card request' },
+        ...(showProject
+          ? [el('div', { className: 'muted small', textContent: r.projectName })]
+          : []),
         el('strong', { textContent: r.flow.name }),
         ...(r.flow.description
           ? [el('div', { className: 'muted small', textContent: r.flow.description })]

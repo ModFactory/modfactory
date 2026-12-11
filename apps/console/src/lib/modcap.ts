@@ -37,7 +37,7 @@ export function useModcap(config: ConnectConfig) {
   const pendingConnect = useRef<((r: ConnectResult) => void) | null>(null)
   const configJson = JSON.stringify(config)
 
-  // Keep the meta tag in sync with the config (the participant code arrives mid-wizard).
+  // Keep the meta tag in sync with the config (the connect link's code arrives mid-wizard).
   useEffect(() => {
     let meta = document.querySelector<HTMLMetaElement>(`meta[name="${CONNECT_META_NAME}"]`)
     if (!meta) {

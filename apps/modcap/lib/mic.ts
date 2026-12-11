@@ -1,11 +1,12 @@
 /**
- * Narration: ModCap records the participant's voice while a capture is recorded, so their AI
- * hears why they do things, not only what they click.
+ * Narration: ModCap writes out what the participant says while a capture is recorded, so their
+ * AI learns why they do things, not only what they click.
  *
  * Chrome only lets an extension use the mic after the user allows it on a visible extension
- * page, so first-time setup happens on mic.html. Recording itself runs in an offscreen
- * document (service workers can't capture audio). Clips go to the ModFactory server, which
- * transcribes them locally.
+ * page, so first-time setup happens on mic.html. Listening runs in an offscreen document
+ * (service workers can't capture audio), which cuts speech into clips at pauses and
+ * transcribes each one on this computer (transcribe.ts). Only the words leave it: no audio is
+ * sent or kept.
  */
 import type { MicStatus } from '@modfactory/shared'
 
@@ -72,14 +73,6 @@ export async function openMicSetup() {
 
 export const SAMPLE_RATE = 16_000
 
-export interface Clip {
-  /** ms since the capture started */
-  t: number
-  durationMs: number
-  /** 16 kHz mono 16-bit WAV, base64 */
-  wav: string
-}
-
 export function audioConstraints(deviceId: string): MediaStreamConstraints {
   return {
     audio: {
@@ -126,36 +119,6 @@ export const rms = (frame: Float32Array) => {
   let sum = 0
   for (const v of frame) sum += v * v
   return Math.sqrt(sum / (frame.length || 1))
-}
-
-/** 16-bit PCM WAV, base64. */
-export function encodeWav(pcm: Float32Array): string {
-  const buf = new ArrayBuffer(44 + pcm.length * 2)
-  const v = new DataView(buf)
-  const str = (off: number, s: string) => {
-    for (let i = 0; i < s.length; i++) v.setUint8(off + i, s.charCodeAt(i))
-  }
-  str(0, 'RIFF')
-  v.setUint32(4, 36 + pcm.length * 2, true)
-  str(8, 'WAVEfmt ')
-  v.setUint32(16, 16, true)
-  v.setUint16(20, 1, true)
-  v.setUint16(22, 1, true)
-  v.setUint32(24, SAMPLE_RATE, true)
-  v.setUint32(28, SAMPLE_RATE * 2, true)
-  v.setUint16(32, 2, true)
-  v.setUint16(34, 16, true)
-  str(36, 'data')
-  v.setUint32(40, pcm.length * 2, true)
-  for (let i = 0; i < pcm.length; i++) {
-    const s = Math.max(-1, Math.min(1, pcm[i] ?? 0))
-    v.setInt16(44 + i * 2, s < 0 ? s * 0x8000 : s * 0x7fff, true)
-  }
-  const bytes = new Uint8Array(buf)
-  let bin = ''
-  for (let i = 0; i < bytes.length; i += 0x8000)
-    bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
-  return btoa(bin)
 }
 
 const WINDOW = 480 // 30 ms

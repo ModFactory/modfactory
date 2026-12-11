@@ -5,7 +5,7 @@ export default defineConfig({
     name: 'ModCap',
     description:
       'Record real workflows in legacy web apps: clicks, screens, API calls and narration in sync, ready for your AI to turn into specs.',
-    version: '0.3.0',
+    version: '0.4.0',
     homepage_url: 'https://modfactory.dev',
     // runtime.getContexts (offscreen recorder check) needs Chrome 116.
     minimum_chrome_version: '116',
@@ -14,6 +14,11 @@ export default defineConfig({
     // alarms: check for new capture requests every minute. Shows no install warning.
     permissions: ['storage', 'scripting', 'offscreen', 'alarms'],
     host_permissions: ['<all_urls>'],
+    // 'wasm-unsafe-eval' lets ModCap's own pages run WebAssembly: the Save page transcribes
+    // narration with Whisper on ONNX Runtime. It allows no other code: scripts stay 'self'.
+    content_security_policy: {
+      extension_pages: "script-src 'self' 'wasm-unsafe-eval'; object-src 'self';",
+    },
     action: { default_title: 'ModCap' },
     icons: { 16: 'icon/16.png', 32: 'icon/32.png', 48: 'icon/48.png', 128: 'icon/128.png' },
   },
@@ -23,6 +28,14 @@ export default defineConfig({
   // The server looks for this name to offer the download in the setup wizard.
   zip: { artifactTemplate: 'modcap-{{version}}-{{browser}}.zip' },
   vite: () => ({
+    resolve: {
+      alias: [
+        // transformers.js asks for ONNX Runtime's WebGPU build (28 MB of WebAssembly). Whisper
+        // tiny runs fine on the CPU build (14 MB): ship that one. It's the same API.
+        { find: /^onnxruntime-web\/webgpu$/, replacement: 'onnxruntime-web/wasm' },
+      ],
+    },
+    worker: { format: 'es' },
     build: {
       rollupOptions: {
         // @modfactory/shared is pure (schemas + constants). Let unused zod schemas tree-shake

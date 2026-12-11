@@ -22,7 +22,7 @@ import {
   Puzzle,
   Sparkles,
 } from 'lucide-react'
-import { type FormEvent, type ReactNode, useEffect, useState } from 'react'
+import { type FormEvent, type ReactNode, useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import {
   Button,
@@ -36,7 +36,7 @@ import {
 } from '../components/ui.tsx'
 import { Status, Steps, WizardFrame } from '../components/Wizard.tsx'
 import { AI_CLIENTS } from '../lib/aiClients.ts'
-import { api, type Info, type Participant } from '../lib/api.ts'
+import { api, type Info, type Invite, type Participant } from '../lib/api.ts'
 import { clientLabel, isRecent, timeAgo } from '../lib/format.ts'
 import { useLiveUpdates } from '../lib/live.ts'
 import { compareVersions, isChromium, useModcap } from '../lib/modcap.ts'
@@ -45,7 +45,7 @@ import { useSession } from '../lib/session.ts'
 const SAMPLE_APP = { name: 'Legacy95 Customer Maintenance', url: 'https://legacy95.modfactory.dev' }
 export const WELCOME_SKIPPED_KEY = 'modfactory.welcome.skipped'
 
-interface Onboarding {
+export interface Onboarding {
   ai: { tokenId: string; name: string; lastUsedAt: string | null; client: string | null } | null
   project: { id: string; name: string; targetUrl: string | null } | null
   participant: Participant | null
@@ -153,6 +153,8 @@ export function WelcomePage() {
     queryFn: () => api.get<Onboarding>('/onboarding'),
   })
   const { project, participant } = onboarding.data ?? {}
+  // A one-time connect link, made when the Connect step opens. ModCap reads it from the page.
+  const [inviteCode, setInviteCode] = useState<string | null>(null)
 
   const config: ConnectConfig = {
     v: 1,
@@ -160,7 +162,7 @@ export function WelcomePage() {
     ...(project && { project: { id: project.id, name: project.name } }),
     ...(participant && {
       participant: { name: participant.name, role: participant.role },
-      code: participant.code,
+      ...(inviteCode && { code: inviteCode }),
     }),
   }
   const modcap = useModcap(config)
@@ -194,6 +196,8 @@ export function WelcomePage() {
         participant={participant}
         linked={!!modcap.linked}
         connect={modcap.connect}
+        codeReady={!!inviteCode}
+        onCode={setInviteCode}
       />
     )
   const recording = !latestCapture || latestCapture.status === 'capturing'
@@ -289,7 +293,7 @@ function ParticipantStep({ projectId }: { projectId: string }) {
     <WizardFrame
       step="Participant"
       title="Who are you recording first?"
-      sub="Start with yourself to see how it works. Add the real business users later: they only need a code, no account."
+      sub="Start with yourself to see how it works. Add the real business users later: they only need a link, no account."
       footer={<SkipLink />}
     >
       <form
@@ -447,13 +451,29 @@ function ConnectStep({
   participant,
   linked,
   connect,
+  codeReady,
+  onCode,
 }: {
   info: Info
   participant: Participant
   /** ModCap is already linked somewhere (another participant, or another ModFactory). */
   linked: boolean
   connect: () => Promise<{ ok: true } | { ok: false; error: string }>
+  codeReady: boolean
+  onCode: (code: string) => void
 }) {
+  const asked = useRef(false)
+  const invite = useMutation({
+    mutationFn: () => api.post<Invite>(`/participants/${participant.id}/invite`),
+    onSuccess: (r) => onCode(r.code),
+  })
+  // Once per visit to this step: each invite replaces the last, so don't make two.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs once, guarded by the ref
+  useEffect(() => {
+    if (asked.current) return
+    asked.current = true
+    invite.mutate()
+  }, [])
   const [state, setState] = useState<{ busy: boolean; error: string | null }>({
     busy: false,
     error: null,
@@ -462,7 +482,7 @@ function ConnectStep({
     <WizardFrame
       step="Connect"
       title="Connect ModCap to this server"
-      sub="ModCap gets the server address and your participant code from this page. It will ask you to confirm in its own window, so no other website can point it somewhere else."
+      sub="ModCap gets the server address and a one-time connect link from this page. It will ask you to confirm in its own window, so no other website can point it somewhere else."
       footer={<SkipLink />}
     >
       <div className="space-y-6">
@@ -473,9 +493,6 @@ function ConnectStep({
           <Row label="Participant">
             {participant.name}
             {participant.role && <span className="text-muted"> · {participant.role}</span>}
-          </Row>
-          <Row label="Code">
-            <span className="font-mono tracking-widest">{participant.code}</span>
           </Row>
         </dl>
 
@@ -488,15 +505,19 @@ function ConnectStep({
         )}
 
         {state.error && <p className="text-sm text-red-700 dark:text-red-400">{state.error}</p>}
+        <ErrorText error={invite.error} />
 
         <Button
           className="w-full py-2.5"
           loading={state.busy}
+          disabled={!codeReady}
           onClick={async () => {
             setState({ busy: true, error: null })
             const result = await connect()
             // On success the server publishes participant.linked; the live stream moves us on.
             setState({ busy: false, error: result.ok ? null : result.error })
+            // A link works once: if this one was spent or refused, have a fresh one ready.
+            if (!result.ok) invite.mutate()
           }}
         >
           Connect ModCap
@@ -524,12 +545,11 @@ function MicStep({
   onDone: (how: 'done' | 'skipped') => void
 }) {
   const { mic, micLabel } = modcap
-  const speech = info.transcription
   return (
     <WizardFrame
       step="Microphone"
       title="Let ModCap hear you"
-      sub="While you record, talk through what you're doing. ModCap records your voice with your clicks, and your ModFactory server turns it into text, right here on this machine."
+      sub="While you record, talk through what you're doing. ModCap writes out what you say on your own computer and sends only the words, lined up with your clicks. Your voice is never sent or stored."
       footer={
         <button type="button" className="hover:text-fg" onClick={() => onDone('skipped')}>
           Record without my voice
@@ -580,19 +600,6 @@ function MicStep({
               Click <strong className="text-fg">Test my microphone</strong> and say a sentence.
             </span>
           </Steps>
-        )}
-
-        {speech.status === 'loading' && (
-          <Status tone="busy">
-            Your server is downloading its speech model (one time, about 80 MB)…
-          </Status>
-        )}
-        {(speech.status === 'error' || speech.status === 'off') && (
-          <Status tone="warn">
-            {speech.status === 'off'
-              ? 'Transcription is turned off on this server. Your voice is saved, but not turned into text.'
-              : `This server can't transcribe yet: ${speech.error}`}
-          </Status>
         )}
 
         {mic === 'ready' ? (
@@ -966,7 +973,7 @@ function ProcessStep({ data }: { data: Onboarding }) {
 
 function ConsoleLink({ projectId }: { projectId?: string }) {
   return (
-    <Link to={projectId ? `/projects/${projectId}` : '/'} className="hover:text-fg">
+    <Link to={projectId ? `/projects/${projectId}/flows` : '/'} className="hover:text-fg">
       Go to the console
     </Link>
   )

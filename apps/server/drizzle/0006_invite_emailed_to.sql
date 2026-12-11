@@ -1,0 +1,1 @@
+ALTER TABLE `participants` ADD `invite_emailed_to` text;

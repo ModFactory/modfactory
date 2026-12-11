@@ -1,4 +1,9 @@
-import type { CaptureStatus, FindingKind, RequestStatus } from '@modfactory/shared'
+import type {
+  CaptureStatus,
+  FindingKind,
+  ParticipantAccess,
+  RequestStatus,
+} from '@modfactory/shared'
 
 export class ApiError extends Error {
   constructor(
@@ -48,12 +53,6 @@ export interface Info {
     downloadUrl: string | null
     storeUrl: string | null
   }
-  /** Local speech-to-text for narration. */
-  transcription: {
-    status: 'off' | 'idle' | 'loading' | 'ready' | 'error'
-    model: string
-    error: string | null
-  }
 }
 
 export interface User {
@@ -75,14 +74,43 @@ export interface Project {
 
 export interface Participant {
   id: string
+  projectId: string
   name: string
   role: string | null
-  code: string
+  email: string | null
+  access: ParticipantAccess
+  invitedAt: string | null
+  inviteExpiresAt: string | null
+  /** Where the current invite was emailed, if this server sent it. */
+  inviteEmailedTo: string | null
   linkedAt: string | null
   lastSeenAt: string | null
   modcapVersion: string | null
+  /** Disabled participants keep their captures but have no access and can't be asked. */
+  disabledAt: string | null
   createdAt: string
 }
+
+/** A new one-time connect link, with the invite message to send. */
+export interface Invite {
+  participant: Participant
+  project: { id: string; name: string }
+  url: string
+  code: string
+  expiresAt: string
+  message: { subject: string; text: string }
+  /** Whether the server emailed it. Otherwise the admin sends it themselves. */
+  email:
+    | { status: 'sent'; to: string }
+    | { status: 'not_configured' }
+    | { status: 'no_address' }
+    | { status: 'failed'; to: string; error: string }
+}
+
+/** Whether this server emails invites. */
+export type EmailStatus =
+  | { configured: true; from: string; host: string }
+  | { configured: false; problem: string | null }
 
 /** A named business task, e.g. "Add Customer", with how far along its captures are. */
 export interface FlowSummary {
@@ -91,6 +119,7 @@ export interface FlowSummary {
   projectName: string
   name: string
   description: string | null
+  tags: string[]
   createdAt: string
   captureCount: number
   processedCount: number
@@ -104,6 +133,7 @@ export interface Flow {
   projectId: string
   name: string
   description: string | null
+  tags: string[]
   createdAt: string
   project: { id: string; name: string; targetUrl: string | null }
 }
@@ -115,6 +145,9 @@ export interface CaptureSummary {
   projectName: string
   flowId: string
   flowName: string
+  /** A person's name for it (an exception case, a bug demo). Never set by the AI. */
+  name: string | null
+  /** The AI's one-line description, from processing. */
   title: string | null
   status: CaptureStatus
   eventCount: number
@@ -132,6 +165,9 @@ export interface Capture {
   projectId: string
   flowId: string
   participantId: string
+  /** A person's name for it (an exception case, a bug demo). Never set by the AI. */
+  name: string | null
+  /** The AI's one-line description, from processing. */
   title: string | null
   summary: string | null
   status: CaptureStatus

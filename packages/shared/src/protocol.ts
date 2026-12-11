@@ -6,7 +6,8 @@ import { CaptureEvent, RequestStatus } from './capture.ts'
 /* ------------------------------------------------------------------ */
 
 export const ExtLinkRequest = z.object({
-  code: z.string().trim().min(4).max(12),
+  /** The one-time secret from the participant's connect link. */
+  code: z.string().trim().min(4).max(200),
   modcapVersion: z.string().optional(),
   userAgent: z.string().optional(),
 })
@@ -97,26 +98,6 @@ export type LegacyExtStartFlowRequest = z.infer<typeof LegacyExtStartFlowRequest
 export const LegacyExtStartFlowResponse = z.object({ flowId: z.string() })
 export type LegacyExtStartFlowResponse = z.infer<typeof LegacyExtStartFlowResponse>
 
-/**
- * One clip of narration: 16 kHz mono 16-bit PCM WAV, base64. ModCap cuts clips at
- * pauses, so sentences aren't split; the server stores the clip and transcribes it.
- */
-export const ExtAudioRequest = z.object({
-  /** Start of the clip, ms since the capture started. */
-  t: z.number().int().nonnegative(),
-  durationMs: z.number().int().positive().max(120_000),
-  wav: z.string().max(8_000_000),
-})
-export type ExtAudioRequest = z.infer<typeof ExtAudioRequest>
-
-export const ExtAudioResponse = z.object({
-  blobId: z.string(),
-  /** Transcribed segments, already shifted onto the capture's timeline. */
-  segments: z.array(z.object({ t: z.number().int(), tEnd: z.number().int(), text: z.string() })),
-  transcription: z.enum(['ok', 'off', 'failed']),
-})
-export type ExtAudioResponse = z.infer<typeof ExtAudioResponse>
-
 /* ------------------------------------------------------------------ */
 /* /connect page <-> ModCap (window.postMessage via content script)    */
 /* ------------------------------------------------------------------ */
@@ -179,6 +160,7 @@ export type PageMessage =
 
 export type LiveEvent =
   | { type: 'participant.linked'; projectId: string; participantId: string }
+  | { type: 'participant.changed'; projectId: string; participantId: string }
   | { type: 'flow.changed'; projectId: string; flowId: string }
   | { type: 'capture.created'; projectId: string; flowId: string; captureId: string }
   | {

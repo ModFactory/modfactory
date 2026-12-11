@@ -21,12 +21,47 @@ const fmt = (ms: number) => {
 
 let busy = false
 let lastCaptureUrl: string | null = null
+let lastLocalId: string | null = null
+/** "Link another project" was clicked: the link form shows over the recorder. */
+let addingProject = false
 const NEW_FLOW = '__new'
+const LOCAL = 'local'
+
+const shortDate = (ms: number) =>
+  new Date(ms).toLocaleString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  })
+
+/** "Save to": each linked project, then this computer. Rebuilt only when the list changes. */
+function renderDestinations(state: PublicState) {
+  const select = $<HTMLSelectElement>('dest-select')
+  const key = `${state.links.map((l) => `${l.key}=${l.project.name}`).join('|')}`
+  if (select.dataset.key !== key) {
+    select.dataset.key = key
+    const servers = new Set(state.links.map((l) => l.serverUrl))
+    const names = state.links.map((l) => l.project.name)
+    select.replaceChildren(
+      ...state.links.map((l) => {
+        // Same project name twice, or several servers: say which server too.
+        const twice = names.filter((n) => n === l.project.name).length > 1
+        const host = servers.size > 1 || twice ? ` · ${new URL(l.serverUrl).host}` : ''
+        return new Option(`${l.project.name}${host}`, l.key)
+      }),
+      new Option('This computer (files)', LOCAL),
+    )
+  }
+  if (select.value !== state.destination) select.value = state.destination
+  // No projects: this computer is the only place, so there is nothing to choose.
+  $('dest-box').hidden = state.links.length === 0
+}
 
 /** The flow picker. Options are rebuilt only when the flows change, keeping the choice. */
 function renderPicker(flows: ExtFlow[] | null, show: boolean) {
   // A server from before flows: ModCap names the capture after the page, as 0.2 did.
-  $('picker').hidden = !show || flows === null
+  $('flow-box').hidden = !show || flows === null
   if (!flows) return
   const select = $<HTMLSelectElement>('flow-select')
   const name = $<HTMLInputElement>('flow-name')
@@ -51,14 +86,17 @@ function renderPicker(flows: ExtFlow[] | null, show: boolean) {
     : 'What task are you recording?'
 }
 
-/** What Start recording records: the chosen flow, or a new one by name. */
+/** What Start recording records: this computer, or a project's flow (chosen or new). */
 function chosenTarget(state: PublicState): CaptureTarget | string {
-  if (state.flows === null) return {}
+  if (state.destination === LOCAL)
+    return { local: true, name: $<HTMLInputElement>('local-name').value.trim() || undefined }
+  const linkKey = state.destination
+  if (state.flows === null) return { linkKey }
   const select = $<HTMLSelectElement>('flow-select')
   const name = $<HTMLInputElement>('flow-name').value.trim()
   if (state.flows.length && select.value && select.value !== NEW_FLOW)
-    return { flowId: select.value }
-  if (name) return { flowName: name }
+    return { linkKey, flowId: select.value }
+  if (name) return { linkKey, flowName: name }
   return state.flows.length && select.value !== NEW_FLOW
     ? 'Choose the flow you are about to record.'
     : 'Name the task you are about to record, e.g. Add customer.'
@@ -66,30 +104,55 @@ function chosenTarget(state: PublicState): CaptureTarget | string {
 
 function render(state: PublicState) {
   $('version').textContent = `v${state.version}`
-  $('link-view').hidden = state.linked
-  $('linked-view').hidden = !state.linked
+  const recorder = (state.linked || state.standalone) && !(addingProject && !state.capture)
+  $('link-view').hidden = recorder
+  $('linked-view').hidden = !recorder
+  // Already recording or linked: the link form is for adding a project.
+  $('standalone-box').hidden = state.linked || state.standalone
+  $('link-cancel').hidden = !(state.linked || state.standalone)
 
-  if (!state.linked) {
-    const server = $<HTMLInputElement>('server')
-    if (!server.value) server.value = state.serverUrl
-    return
-  }
-
-  $('who').textContent = state.participant?.name ?? 'Participant'
-  $('role').textContent = state.participant?.role ?? ''
-  $('project').textContent = state.project ? `Project: ${state.project.name}` : ''
-  $('server-label').textContent = state.serverUrl
+  if (!recorder) return
 
   const capture = state.capture
+  const dest = state.links.find((l) => l.key === state.destination) ?? null
+  // While recording, the card says where the recording is going.
+  const going = capture
+    ? capture.local
+      ? null
+      : (state.links.find((l) => l.project.name === capture.projectName) ?? dest)
+    : dest
+  if (going) {
+    $('who').textContent = going.participant.name
+    $('role').textContent = going.participant.role ?? ''
+    $('project').textContent = `Project: ${going.project.name}`
+    $('server-label').textContent = going.serverUrl
+  } else {
+    $('who').textContent = 'This computer'
+    $('role').textContent = ''
+    $('project').textContent =
+      'Recordings are saved as files: a page you can open in any browser, the data as JSON, and PNG screenshots.'
+    $('server-label').textContent = ''
+  }
+  renderDestinations(state)
+
   const last = !capture ? state.lastCapture : null
   $('last-capture').hidden = !last
   if (last) {
     $('last-count').textContent = `${last.eventCount} events`
-    $('last-text').textContent = last.flowName
-      ? `Thank you! Your capture of "${last.flowName}" is saved on the ModFactory server.`
-      : "Thank you! It's saved on the ModFactory server."
+    const what = last.flowName ? `Your capture of "${last.flowName}"` : 'It'
+    $('last-text').textContent = last.local
+      ? last.saved
+        ? `Thank you! ${what} is saved in the folder you chose.`
+        : `${what} is not saved yet. Choose a folder on this computer to save it in.`
+      : `Thank you! ${what} is saved on the ModFactory server${last.projectName && state.links.length > 1 ? `, in ${last.projectName}` : ''}.`
+    $('last-title').textContent =
+      last.local && !last.saved ? 'Recording finished' : 'Recording saved'
+    $('view-capture').hidden = last.local
+    $('save-capture').hidden = !last.local || last.saved
     lastCaptureUrl = last.url
+    lastLocalId = last.local && !last.saved ? last.id : null
   }
+  renderUnsaved(capture ? [] : state.unsaved.filter((u) => u.id !== lastLocalId))
   const requests = capture ? [] : state.requests
   $('requests-box').hidden = !requests.length
   $('requests-title').textContent =
@@ -98,7 +161,17 @@ function render(state: PublicState) {
     onStarted: () => void refresh(),
     onError: (message) => showError('capture-error', message),
   })
-  renderPicker(state.flows, !capture)
+  const local = state.destination === LOCAL
+  $('picker').hidden = !!capture
+  $('local-box').hidden = !local
+  renderPicker(state.flows, !capture && !local)
+  $('how-choose').innerHTML = local
+    ? 'Name it below if you like, then click <strong>Start recording</strong>.'
+    : "Choose the flow (the task you'll do) below, then click <strong>Start recording</strong>."
+  $('unlink').hidden = !dest || !!capture
+  $('unlink').textContent = dest ? `Unlink ${dest.project.name}` : 'Unlink'
+  $('add-project').textContent = state.linked ? 'Link another project' : 'Link to ModFactory'
+  $('add-project').hidden = !!capture
 
   $('rec').hidden = !capture
   $('capture-stats').hidden = !capture
@@ -119,11 +192,43 @@ function render(state: PublicState) {
   renderMic(state)
   if (capture) {
     $('timer').textContent = fmt(Date.now() - capture.startedAt)
-    $('capture-flow').textContent = capture.flowName ?? ''
+    $('capture-flow').textContent = capture.local
+      ? `${capture.flowName ? `${capture.flowName} · ` : ''}saving on this computer`
+      : `${capture.flowName ?? ''}${capture.projectName && state.links.length > 1 ? ` · ${capture.projectName}` : ''}`
     $('events').textContent =
       `${capture.eventCount} events${capture.pending ? ` · ${capture.pending} sending` : ''}`
   }
   if (!busy) showError('capture-error', state.lastError)
+}
+
+/** Local recordings not written to a folder yet, each with Save. */
+function renderUnsaved(list: PublicState['unsaved']) {
+  $('unsaved-box').hidden = !list.length
+  $('unsaved-title').textContent =
+    list.length > 1 ? `Not saved yet (${list.length})` : 'Not saved yet'
+  const box = $('unsaved')
+  const key = list.map((u) => u.id).join(',')
+  if (box.dataset.key === key) return
+  box.dataset.key = key
+  box.replaceChildren(
+    ...list.map((u) => {
+      const row = document.createElement('div')
+      row.className = 'unsaved-row'
+      const label = document.createElement('span')
+      label.textContent = `${u.name ?? 'Recording'} · ${shortDate(u.startedAt)}`
+      const save = document.createElement('button')
+      save.type = 'button'
+      save.textContent = 'Save'
+      save.addEventListener('click', () => void openSave(u.id))
+      row.append(label, save)
+      return row
+    }),
+  )
+}
+
+async function openSave(captureId: string) {
+  await sendToBackground({ type: 'openSave', captureId })
+  window.close()
 }
 
 function renderMic(state: PublicState) {
@@ -164,6 +269,18 @@ function renderMic(state: PublicState) {
   showError('mic-warn', warn)
 }
 
+/** A connect link, https://<server>/connect?code=…, into the server address and its code. */
+function parseConnectLink(text: string): { serverUrl: string; code: string } | null {
+  try {
+    const url = new URL(text.trim())
+    const code = url.searchParams.get('code')
+    if (!code || !/^https?:$/.test(url.protocol)) return null
+    return { serverUrl: url.origin + url.pathname.replace(/\/connect\/?$/, ''), code }
+  } catch {
+    return null
+  }
+}
+
 async function refresh() {
   render(await sendToBackground<PublicState>({ type: 'getState' }))
 }
@@ -173,13 +290,19 @@ $('link-view').addEventListener('submit', async (e) => {
   const btn = $<HTMLButtonElement>('link-btn')
   btn.disabled = true
   showError('link-error', null)
-  const res = await sendToBackground<Result>({
-    type: 'link',
-    code: $<HTMLInputElement>('code').value,
-    serverUrl: $<HTMLInputElement>('server').value,
-  })
+  const parsed = parseConnectLink($<HTMLInputElement>('link').value)
+  if (!parsed) {
+    btn.disabled = false
+    showError('link-error', 'Paste the whole connect link from your ModFactory admin.')
+    return
+  }
+  const res = await sendToBackground<Result>({ type: 'link', ...parsed })
   btn.disabled = false
   if (!res.ok) showError('link-error', res.error)
+  else {
+    addingProject = false
+    $<HTMLInputElement>('link').value = ''
+  }
   await refresh()
 })
 
@@ -197,7 +320,10 @@ $('capture-btn').addEventListener('click', async () => {
   )
   busy = false
   showError('capture-error', res.ok ? null : res.error)
-  if (res.ok && target) $<HTMLInputElement>('flow-name').value = ''
+  if (res.ok && target) {
+    $<HTMLInputElement>('flow-name').value = ''
+    $<HTMLInputElement>('local-name').value = ''
+  }
   await refresh()
 })
 
@@ -206,6 +332,37 @@ $('flow-select').addEventListener('change', () => {
   $('flow-name').hidden = !isNew
   if (isNew) $('flow-name').focus()
   showError('capture-error', null)
+})
+
+$('dest-select').addEventListener('change', async () => {
+  showError('capture-error', null)
+  await sendToBackground({
+    type: 'setDestination',
+    destination: $<HTMLSelectElement>('dest-select').value,
+  })
+  await refresh()
+})
+
+$('save-capture').addEventListener('click', () => {
+  if (lastLocalId) void openSave(lastLocalId)
+})
+
+$('standalone-btn').addEventListener('click', async () => {
+  await sendToBackground({ type: 'setStandalone', on: true })
+  await refresh()
+})
+
+$('add-project').addEventListener('click', async () => {
+  addingProject = true
+  showError('link-error', null)
+  await refresh()
+  $('link').focus()
+})
+
+$('link-cancel').addEventListener('click', async () => {
+  addingProject = false
+  showError('link-error', null)
+  await refresh()
 })
 
 $('view-capture').addEventListener('click', async () => {
@@ -220,9 +377,16 @@ $('mic-setup').addEventListener('click', async () => {
 })
 
 $('unlink').addEventListener('click', async () => {
-  if (!confirm('Unlink this browser from ModFactory? You will need your participant code again.'))
+  const state = await sendToBackground<PublicState>({ type: 'getState' })
+  const dest = state.links.find((l) => l.key === state.destination)
+  if (!dest) return
+  if (
+    !confirm(
+      `Unlink ModCap from ${dest.project.name}? To record for it again, you will need a new invite link from your admin.`,
+    )
+  )
     return
-  await sendToBackground({ type: 'unlink' })
+  await sendToBackground({ type: 'unlink', linkKey: dest.key })
   await refresh()
 })
 

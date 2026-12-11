@@ -1,7 +1,5 @@
 import {
   type ExtAppendEventsRequest,
-  type ExtAudioRequest,
-  type ExtAudioResponse,
   type ExtFlowsResponse,
   type ExtLinkResponse,
   type ExtRequestsResponse,
@@ -125,13 +123,6 @@ export const api = {
     call<{ ok: true; nextSeq: number }>(serverUrl, `${capturePath(capture)}/events`, {
       token,
       body,
-    }),
-  uploadAudio: (serverUrl: string, token: string, capture: CaptureRef, body: ExtAudioRequest) =>
-    call<ExtAudioResponse>(serverUrl, `${capturePath(capture)}/audio`, { token, body }),
-  transcribeTest: (serverUrl: string, token: string, wav: string) =>
-    call<{ transcription: 'ok' | 'off'; text: string }>(serverUrl, '/api/ext/transcribe', {
-      token,
-      body: { wav },
     }),
   stopCapture: (
     serverUrl: string,

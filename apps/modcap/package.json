@@ -5,13 +5,19 @@
   "description": "ModCap: the ModFactory browser extension. Captures how your legacy app is really used.",
   "type": "module",
   "scripts": {
+    "predev": "node scripts/fetch-model.mjs",
     "dev": "wxt",
+    "prebuild": "node scripts/fetch-model.mjs",
     "build": "wxt build",
+    "prezip": "node scripts/fetch-model.mjs",
     "zip": "wxt zip",
     "typecheck": "wxt prepare && tsc --noEmit"
   },
   "devDependencies": {
     "@modfactory/shared": "*",
     "wxt": "^0.21.5"
+  },
+  "dependencies": {
+    "@huggingface/transformers": "^4.3.2"
   }
 }

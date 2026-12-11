@@ -1,5 +1,5 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ChevronLeft } from 'lucide-react'
+import { ChevronLeft, Pencil } from 'lucide-react'
 import {
   type KeyboardEvent,
   type PointerEvent,
@@ -13,8 +13,9 @@ import { Link, useParams, useSearchParams } from 'react-router'
 import { Diagrams } from '../components/Diagrams.tsx'
 import { EventDetail } from '../components/EventDetail.tsx'
 import { Findings } from '../components/Findings.tsx'
+import { FlowStack } from '../components/FlowStack.tsx'
 import { Processing, SIDE_LAYOUT } from '../components/Processing.tsx'
-import { cx, ErrorText, PageHeader, Spinner, StatusPill } from '../components/ui.tsx'
+import { Button, cx, ErrorText, Input, PageHeader, Spinner, StatusPill } from '../components/ui.tsx'
 import {
   api,
   type Capture,
@@ -22,13 +23,13 @@ import {
   type FlowSummary,
   type TimelineEvent,
 } from '../lib/api.ts'
+import { useRememberProject } from '../lib/currentProject.ts'
 import {
   describe,
   EVENT_GROUPS,
   type EventGroup,
   eventKind,
   groupOf,
-  inList,
   isSlow,
   SLOW,
   statusBadge,
@@ -36,6 +37,10 @@ import {
 } from '../lib/events.ts'
 import { dateTime, duration, offset } from '../lib/format.ts'
 import { CaptureNavContext, flashEvents } from '../lib/timeline.ts'
+
+/** "12/10": a capture's day, as the flow rail shows it. */
+const shortDate = (iso: string) =>
+  new Date(iso).toLocaleDateString(undefined, { month: 'numeric', day: 'numeric' })
 
 const PAGE = 500
 
@@ -55,6 +60,7 @@ export function CapturePage() {
     queryKey: ['capture', captureId],
     queryFn: () => api.get<{ capture: Capture; findings: Finding[] }>(`/captures/${captureId}`),
   })
+  useRememberProject(captureQ.data?.capture.projectId)
   const eventsQ = useInfiniteQuery({
     queryKey: ['capture-events', captureId],
     initialPageParam: -1,
@@ -75,7 +81,6 @@ export function CapturePage() {
   const visible = useMemo(
     () =>
       events.filter((e) => {
-        if (!inList(e)) return false
         if (!off.size) return true
         const group = groupOf(e.type)
         return !!group && !off.has(group)
@@ -142,41 +147,50 @@ export function CapturePage() {
 
   return (
     <CaptureNavContext.Provider value={nav}>
-      <div className="flex h-full">
-        <EventList
-          capture={capture}
-          findings={findings}
-          events={visible}
-          total={events.length}
-          off={off}
-          counts={counts}
-          onFilter={setOff}
-          selected={selected}
-          onSelect={select}
-          hasMore={!!eventsQ.hasNextPage}
-          loadingMore={eventsQ.isFetchingNextPage}
-          onLoadMore={() => eventsQ.fetchNextPage()}
-          loading={eventsQ.isPending}
-        />
-        <div ref={detail} className="min-w-0 flex-1 overflow-y-auto">
-          {selected == null ? (
-            <Overview capture={capture} findings={findings} />
-          ) : event ? (
-            <EventDetail
-              capture={capture}
-              event={event}
-              events={events}
-              findings={findings}
-              onPrev={at >= 0 ? () => move(at - 1) : undefined}
-              onNext={at >= 0 && at < visible.length - 1 ? () => move(at + 1) : undefined}
-            />
-          ) : eventsQ.isPending || eventsQ.hasNextPage ? (
-            <Spinner />
-          ) : (
-            <p className="p-8 text-sm text-muted">This capture has no event #{selected}.</p>
-          )}
+      <FlowStack
+        projectId={capture.project.id}
+        flowId={capture.flow.id}
+        flowName={capture.flow.name}
+        captureLabel={[capture.name, `${capture.participant.name} ${shortDate(capture.startedAt)}`]
+          .filter(Boolean)
+          .join(' – ')}
+      >
+        <div className="flex h-full">
+          <EventList
+            capture={capture}
+            findings={findings}
+            events={visible}
+            total={events.length}
+            off={off}
+            counts={counts}
+            onFilter={setOff}
+            selected={selected}
+            onSelect={select}
+            hasMore={!!eventsQ.hasNextPage}
+            loadingMore={eventsQ.isFetchingNextPage}
+            onLoadMore={() => eventsQ.fetchNextPage()}
+            loading={eventsQ.isPending}
+          />
+          <div ref={detail} className="min-w-0 flex-1 overflow-y-auto">
+            {selected == null ? (
+              <Overview capture={capture} findings={findings} />
+            ) : event ? (
+              <EventDetail
+                capture={capture}
+                event={event}
+                events={events}
+                findings={findings}
+                onPrev={at >= 0 ? () => move(at - 1) : undefined}
+                onNext={at >= 0 && at < visible.length - 1 ? () => move(at + 1) : undefined}
+              />
+            ) : eventsQ.isPending || eventsQ.hasNextPage ? (
+              <Spinner />
+            ) : (
+              <p className="p-8 text-sm text-muted">This capture has no event #{selected}.</p>
+            )}
+          </div>
         </div>
-      </div>
+      </FlowStack>
     </CaptureNavContext.Provider>
   )
 }
@@ -464,7 +478,7 @@ function CaptureRow({
     >
       <div className="flex items-start gap-2">
         <span className="min-w-0 flex-1 text-sm leading-snug font-semibold">
-          {capture.title ?? capture.flow.name}
+          {captureHeading(capture)}
         </span>
         <StatusPill status={capture.status} />
       </div>
@@ -569,24 +583,109 @@ function EventRow({
 /* The capture itself                                                     */
 /* ------------------------------------------------------------------ */
 
+/** What a capture is called: a person's name for it, else the AI's description, else its flow. */
+const captureHeading = (c: Capture) => c.name ?? c.title ?? c.flow.name
+
+/** A box to name the capture, in place of its heading. Empty clears the name. */
+function RenameCapture({ capture, onDone }: { capture: Capture; onDone: () => void }) {
+  const qc = useQueryClient()
+  const [draft, setDraft] = useState(capture.name ?? '')
+  const save = useMutation({
+    mutationFn: (name: string | null) => api.patch(`/captures/${capture.id}`, { name }),
+    onSuccess: async () => {
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ['capture', capture.id] }),
+        qc.invalidateQueries({ queryKey: ['flow', capture.flow.id] }),
+        qc.invalidateQueries({ queryKey: ['project', capture.project.id] }),
+        qc.invalidateQueries({ queryKey: ['captures'] }),
+      ])
+      onDone()
+    },
+  })
+  return (
+    <form
+      className="mb-6"
+      onSubmit={(e) => {
+        e.preventDefault()
+        save.mutate(draft.trim() || null)
+      }}
+    >
+      <label htmlFor="capture-name" className="text-xs font-medium text-muted">
+        Capture name
+      </label>
+      <div className="mt-1 flex flex-wrap items-center gap-2">
+        <Input
+          id="capture-name"
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') onDone()
+          }}
+          placeholder="e.g. Player has unpaid fees, or Bug: save reloads the list"
+          maxLength={200}
+          autoFocus
+          className="w-[28rem] max-w-full"
+        />
+        <Button type="submit" loading={save.isPending}>
+          Save
+        </Button>
+        {capture.name && (
+          <Button
+            variant="ghost"
+            onClick={() => save.mutate(null)}
+            disabled={save.isPending}
+            title="Remove the name"
+          >
+            Clear name
+          </Button>
+        )}
+        <Button variant="ghost" onClick={onDone}>
+          Cancel
+        </Button>
+      </div>
+      <p className="mt-1.5 text-xs text-muted">
+        For a variation of the flow, such as an exception case or a bug demo. Without one, the
+        capture goes by who recorded it and when.
+      </p>
+      <ErrorText error={save.error} />
+    </form>
+  )
+}
+
 function Overview({ capture, findings }: { capture: Capture; findings: Finding[] }) {
+  const [renaming, setRenaming] = useState(false)
   const results = findings.filter((f) => f.kind !== 'diagram')
   return (
     <div className="@container mx-auto max-w-7xl px-8 py-8">
       <div className={SIDE_LAYOUT}>
         <div className="min-w-0">
-          <PageHeader
-            title={capture.title ?? capture.flow.name}
-            sub={
-              <span>
-                {capture.participant.name}
-                {capture.participant.role && ` · ${capture.participant.role}`} ·{' '}
-                {dateTime(capture.startedAt)} · {duration(capture.startedAt, capture.endedAt)} ·{' '}
-                {capture.eventCount} events
-              </span>
-            }
-            action={<StatusPill status={capture.status} />}
-          />
+          {renaming ? (
+            <RenameCapture capture={capture} onDone={() => setRenaming(false)} />
+          ) : (
+            <PageHeader
+              title={captureHeading(capture)}
+              sub={
+                <span>
+                  {capture.participant.name}
+                  {capture.participant.role && ` · ${capture.participant.role}`} ·{' '}
+                  {dateTime(capture.startedAt)} · {duration(capture.startedAt, capture.endedAt)} ·{' '}
+                  {capture.eventCount} events
+                </span>
+              }
+              action={
+                <div className="flex shrink-0 items-center gap-2">
+                  <Button
+                    variant="ghost"
+                    onClick={() => setRenaming(true)}
+                    title="Name this capture, such as an exception case or a bug demo"
+                  >
+                    <Pencil className="size-3.5" /> {capture.name ? 'Rename' : 'Name'}
+                  </Button>
+                  <StatusPill status={capture.status} />
+                </div>
+              }
+            />
+          )}
           <FlowField capture={capture} />
           {capture.request?.note && (
             <p className="mb-4 text-sm text-muted">

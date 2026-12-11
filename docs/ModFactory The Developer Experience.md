@@ -39,20 +39,19 @@ Legacy95 is a deliberately bad, Windows-95-style app we host so you can try a ca
 
 A participant is the person whose work you're capturing. In real use that's a business user, such as "Susan, Accounts Payable". For this first run, add yourself.
 
-You enter a name and a role. ModFactory creates the participant and gives you a short code. The participant doesn't need an account, a password or an invite email. They only need the code.
+You enter a name, a role and, if you like, an email address. ModFactory creates the participant and an invite with a one-time connect link. The participant doesn't need an account or a password. They only need the link.
 
 ## Step 5: Install the browser extension
 
 The admin console has an "Install browser extension" button, so the app is where you get the extension. It runs in Chrome and saves nothing anywhere until it's linked to your ModFactory server.
 
-With a real participant, you send them the link from the console, or walk them through it on a Teams or Zoom call.
+With a real participant, you send them the invite from the console (copy it, or open it in your email app), or walk them through it on a Teams or Zoom call.
 
 ## Step 6: Link the extension
 
-The extension asks for two things:
+The participant opens their connect link in Chrome. The page finds the extension and asks it to connect; the extension shows its own confirmation, naming the server and the participant, and links on one click. The link works once and expires after 7 days. If it's lost, or the participant moves to a new computer, invite them again: that makes a new link and disconnects the old one.
 
-1. **Participant code:** the short code from Step 4.
-2. **ModFactory server address:** this defaults to `localhost` on ModFactory's default port, so on a local install you leave it as is. On a shared server, you enter that server's address instead.
+Someone who can't open the link in Chrome can paste it into the extension's popup instead.
 
 The console detects the link and shows the participant as connected. Every capture from this browser is now tied to that person and that project.
 
@@ -145,11 +144,11 @@ ModFactory is a hub, and your developers' AIs are the spokes. The server stores 
 
 ## Supplemental: One-click extension setup
 
-Instead of typing settings into the extension (Steps 5 and 6), the console can set the extension up from a link. A link such as `/connect?code=482913` takes a participant from install to connected in one click.
+Instead of typing settings into the extension, the participant opens a link. A connect link such as `/connect?code=mfinv_…` takes a participant from install to connected in one click.
 
 **How it works**
 
-1. **The console serves a connect page.** The page carries the setup values in its HTML, such as a `<meta name="modfactory-config">` tag with the server address, the project and, optionally, the participant code.
+1. **The console serves a connect page.** The page carries the setup values in its HTML, such as a `<meta name="modfactory-config">` tag with the server address, the project, the participant and the link's one-time code.
 2. **The extension notices the page.** Its content script finds the ModFactory tag and answers the page: "installed, version X."
 3. **The page shows the status.** If the answer comes back within about a second, the page shows *Extension detected*. If not, it shows *Not installed or disabled*, with an install link.
 4. **The extension asks before saving.** It shows a prompt such as "Connect to ModFactory at localhost as Susan (Accounts Payable)?" One click on **Connect** stores the server address and links the participant.

@@ -105,8 +105,23 @@ export default defineContentScript({
       .then(setCapturing)
       .catch(() => setCapturing({ capturing: false, startedAt: null }))
 
-    browser.runtime.onMessage.addListener((msg: TabPush) => {
+    browser.runtime.onMessage.addListener((msg: TabPush, _sender, sendResponse) => {
       if (msg?.type === 'captureStatus') setCapturing(msg)
+      if (msg?.type === 'concealBar') {
+        bar.conceal(msg.hidden)
+        if (!msg.hidden) return
+        // Answer once the page has painted without the bar (two frames), so the screenshot
+        // doesn't catch it.
+        let answered = false
+        const answer = () => {
+          if (answered) return
+          answered = true
+          sendResponse({ ok: true })
+        }
+        requestAnimationFrame(() => requestAnimationFrame(answer))
+        setTimeout(answer, 150)
+        return true
+      }
     })
 
     document.addEventListener(

@@ -1,0 +1,1 @@
+ALTER TABLE `captures` ADD `name` text;

@@ -64,7 +64,7 @@ export function EventDetail({
             </div>
           </header>
 
-          <Body e={e} events={events} />
+          <Body e={e} />
 
           {/* For an API call the diagram says most; for what the user did and said, the screen. */}
           {e.type === 'network' ? (
@@ -161,7 +161,7 @@ const mono = (v: unknown) => (str(v) ? <span className="font-mono text-xs">{str(
 
 /* ------------------------------ by event type ------------------------------ */
 
-function Body({ e, events }: { e: TimelineEvent; events: TimelineEvent[] }) {
+function Body({ e }: { e: TimelineEvent }) {
   const p = e.payload
   switch (e.type) {
     case 'network':
@@ -199,18 +199,8 @@ function Body({ e, events }: { e: TimelineEvent; events: TimelineEvent[] }) {
         />
       )
     case 'transcript':
-      return <TranscriptClip e={e} events={events} />
-    case 'audio':
-      return p.blobId ? (
-        // biome-ignore lint/a11y/useMediaCaption: the narration below is the caption
-        <audio
-          controls
-          preload="metadata"
-          src={`/api/blobs/${str(p.blobId)}`}
-          className="w-full max-w-md"
-          aria-label={`Voice clip at ${offset(e.t)}`}
-        />
-      ) : null
+      // The heading is the line itself.
+      return null
     case 'screenshot':
       return p.blobId ? <ScreenshotView e={e} /> : null
     default:
@@ -352,37 +342,6 @@ function pretty(v: unknown): string {
   }
 }
 
-/** A transcript line: play it from the voice clip it came from. */
-function TranscriptClip({ e, events }: { e: TimelineEvent; events: TimelineEvent[] }) {
-  const clip = events.find(
-    (a) =>
-      a.type === 'audio' &&
-      a.payload.blobId &&
-      a.t <= e.t &&
-      e.t <= a.t + Number(a.payload.durationMs ?? 0),
-  )
-  if (!clip) return null
-  const from = Math.max(0, (e.t - clip.t) / 1000)
-  return (
-    <div className="flex items-center gap-3">
-      {/* biome-ignore lint/a11y/useMediaCaption: the heading above is the caption */}
-      <audio
-        // A new player per line, so moving between lines of one clip starts at each line.
-        key={e.seq}
-        controls
-        preload="metadata"
-        src={`/api/blobs/${str(clip.payload.blobId)}#t=${from.toFixed(1)}`}
-        onLoadedMetadata={(m) => {
-          m.currentTarget.currentTime = from
-        }}
-        className="w-full max-w-md"
-        aria-label={`Voice clip from ${offset(clip.t)}`}
-      />
-      <span className="text-xs text-muted">Plays from this line</span>
-    </div>
-  )
-}
-
 /* ------------------------------ around the event ------------------------------ */
 
 function EventDiagramsSection({ e, findings }: { e: TimelineEvent; findings: Finding[] }) {
@@ -460,20 +419,14 @@ function Screens({ e, events }: { e: TimelineEvent; events: TimelineEvent[] }) {
 /** What the participant said around this moment: the nearest few lines within 15 seconds. */
 function SaidNearby({ e, events }: { e: TimelineEvent; events: TimelineEvent[] }) {
   const { showEvents } = useCaptureNav()
-  const lines =
-    e.type === 'audio'
-      ? events.filter(
-          (x) =>
-            x.type === 'transcript' && x.t >= e.t && x.t <= e.t + Number(e.payload.durationMs ?? 0),
-        )
-      : events
-          .filter((x) => x.type === 'transcript' && x.seq !== e.seq && Math.abs(x.t - e.t) <= 15000)
-          .sort((a, b) => Math.abs(a.t - e.t) - Math.abs(b.t - e.t))
-          .slice(0, 3)
-          .sort((a, b) => a.t - b.t)
+  const lines = events
+    .filter((x) => x.type === 'transcript' && x.seq !== e.seq && Math.abs(x.t - e.t) <= 15000)
+    .sort((a, b) => Math.abs(a.t - e.t) - Math.abs(b.t - e.t))
+    .slice(0, 3)
+    .sort((a, b) => a.t - b.t)
   if (!lines.length) return null
   return (
-    <Section title={e.type === 'audio' ? 'Said in this clip' : 'Said around then'}>
+    <Section title="Said around then">
       <ul className="space-y-1">
         {lines.map((x) => (
           <li key={x.seq}>

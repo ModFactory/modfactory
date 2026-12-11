@@ -13,13 +13,17 @@
       </header>
 
       <form id="link-view" hidden>
-        <p class="muted small" style="margin: 0">Enter the participant code from your ModFactory admin.</p>
-        <label for="code">Participant code</label>
-        <input id="code" class="code" inputmode="numeric" autocomplete="off" maxlength="12" required placeholder="000000" />
-        <label for="server">ModFactory server</label>
-        <input id="server" autocomplete="url" required />
+        <p class="muted small" style="margin: 0">Open the invite link from your ModFactory admin in Chrome, or paste it here.</p>
+        <label for="link">Invite link</label>
+        <input id="link" type="url" autocomplete="off" required placeholder="https://…/connect?code=…" />
         <button id="link-btn" type="submit">Link</button>
         <p class="error" id="link-error" hidden></p>
+        <div id="standalone-box">
+          <div class="or"><span>or</span></div>
+          <button id="standalone-btn" type="button" class="secondary">Record without ModFactory</button>
+          <p class="muted small" style="margin: 6px 0 0; text-align: center">Saves recordings on this computer: a page you can open in any browser, the data as JSON, and PNG screenshots.</p>
+        </div>
+        <button id="link-cancel" type="button" class="secondary" hidden>Cancel</button>
       </form>
 
       <section id="linked-view" hidden>
@@ -32,6 +36,11 @@
           <div class="small" id="project" style="margin-top: 6px"></div>
           <div class="muted small" id="server-label"></div>
         </div>
+        <div id="unsaved-box" class="card warn-card" hidden>
+          <strong id="unsaved-title">Not saved yet</strong>
+          <p class="muted small" style="margin: 4px 0 0">These recordings are waiting in ModCap. Save them to a folder on this computer.</p>
+          <div id="unsaved"></div>
+        </div>
         <div id="capture-stats" hidden>
           <div class="timer" id="timer">00:00</div>
           <div class="small" style="text-align: center; font-weight: 600" id="capture-flow"></div>
@@ -39,11 +48,12 @@
         </div>
         <div id="last-capture" class="card done" hidden>
           <div class="row">
-            <strong>Recording saved</strong>
+            <strong id="last-title">Recording saved</strong>
             <span class="muted small" id="last-count"></span>
           </div>
           <p class="muted small" style="margin: 4px 0 0" id="last-text">Thank you! It's saved on the ModFactory server.</p>
           <button id="view-capture" type="button">View in ModFactory</button>
+          <button id="save-capture" type="button" hidden>Save files</button>
         </div>
         <div id="requests-box" hidden>
           <div class="section-title" id="requests-title">Asked to capture</div>
@@ -55,7 +65,7 @@
           <strong>How to record</strong>
           <ol class="guide">
             <li><span>Open the app you want to show us, and go to where your task starts.</span></li>
-            <li><span>Choose the flow (the task you'll do) below, then click <strong>Start recording</strong>.</span></li>
+            <li><span id="how-choose">Choose the flow (the task you'll do) below, then click <strong>Start recording</strong>.</span></li>
             <li>
               <span>Do your task the way you normally would, and <strong>talk out loud</strong> as you go. Tell us:</span>
             </li>
@@ -87,13 +97,26 @@
         </div>
         <p class="warn" id="mic-warn" hidden></p>
         <div id="picker" hidden>
-          <label for="flow-select" id="flow-label">Which flow are you recording?</label>
-          <select id="flow-select"></select>
-          <input id="flow-name" maxlength="200" autocomplete="off" placeholder="Name the task, e.g. Add customer" style="margin-top: 6px" hidden />
+          <div id="dest-box">
+            <label for="dest-select">Save to</label>
+            <select id="dest-select"></select>
+          </div>
+          <div id="flow-box">
+            <label for="flow-select" id="flow-label">Which flow are you recording?</label>
+            <select id="flow-select"></select>
+            <input id="flow-name" maxlength="200" autocomplete="off" placeholder="Name the task, e.g. Add customer" style="margin-top: 6px" hidden />
+          </div>
+          <div id="local-box" hidden>
+            <label for="local-name">Name it (optional)</label>
+            <input id="local-name" maxlength="200" autocomplete="off" placeholder="e.g. Add customer, or Bug: save reloads the list" />
+          </div>
         </div>
         <button id="capture-btn" type="button">Start recording</button>
         <p class="error" id="capture-error" hidden></p>
-        <div class="footer"><button id="unlink" type="button" class="link">Unlink this browser</button></div>
+        <div class="footer">
+          <button id="add-project" type="button" class="link">Link another project</button>
+          <button id="unlink" type="button" class="link">Unlink</button>
+        </div>
       </section>
     </main>
     <script type="module" src="./main.ts"></script>

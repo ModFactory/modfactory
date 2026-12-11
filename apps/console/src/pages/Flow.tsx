@@ -1,7 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ChevronLeft, ListVideo, Pencil, Send, Trash2, X } from 'lucide-react'
+import { ListVideo, Pencil, Send, Trash2, X } from 'lucide-react'
 import { useState } from 'react'
 import { Link, Navigate, useNavigate, useParams } from 'react-router'
+import { FlowStack, TagEditor } from '../components/FlowStack.tsx'
 import {
   Button,
   Card,
@@ -21,6 +22,7 @@ import {
   type Flow,
   type Participant,
 } from '../lib/api.ts'
+import { useRememberProject } from '../lib/currentProject.ts'
 import { timeAgo } from '../lib/format.ts'
 import { CaptureTable } from './Project.tsx'
 
@@ -41,41 +43,76 @@ export function FlowPage() {
     queryFn: () => api.get<FlowData>(`/flows/${flowId}`),
     enabled: !flowId.startsWith('cap_'),
   })
+  useRememberProject(q.data?.flow.project.id)
 
   // ModCap 0.2 links to /flows/<capture id>: those are captures now.
   if (flowId.startsWith('cap_')) return <Navigate to={`/captures/${flowId}`} replace />
   if (q.isPending) return <Spinner />
   if (q.error) return <ErrorText error={q.error} />
-  const { flow, captures, requests, participants } = q.data
+  const { flow, captures, requests } = q.data
+  const participants = q.data.participants.filter((p) => !p.disabledAt)
 
   return (
-    <>
-      <Link
-        to={`/projects/${flow.project.id}`}
-        className="mb-3 inline-flex items-center gap-0.5 text-xs text-muted hover:text-fg"
-      >
-        <ChevronLeft className="size-3.5" />
-        {flow.project.name}
-      </Link>
-      <FlowHeader flow={flow} empty={captures.length === 0} />
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_360px]">
-        <Card className="self-start">
-          <CardHeader title={`Captures (${captures.length})`} />
-          {captures.length === 0 ? (
-            <Empty icon={<ListVideo className="size-6" />} title="Not captured yet">
-              Ask participants to capture it. When they click the ModCap toolbar icon they see your
-              request, and the icon shows a red badge until they do.
-            </Empty>
-          ) : (
-            <CaptureTable captures={captures} showFlow={false} />
-          )}
-        </Card>
-        <div className="space-y-6">
-          <RequestForm flow={flow} participants={participants} requests={requests} />
-          {requests.length > 0 && <Requests flowId={flow.id} requests={requests} />}
+    <FlowStack projectId={flow.project.id} flowId={flow.id} flowName={flow.name}>
+      <div className="h-full overflow-y-auto">
+        <div className="mx-auto max-w-6xl px-8 py-8">
+          <FlowHeader flow={flow} empty={captures.length === 0} />
+          <div className="-mt-3 mb-6">
+            <TagEditor flow={flow} />
+          </div>
+          <OverviewPlaceholder />
+          <FlowBody
+            flow={flow}
+            captures={captures}
+            requests={requests}
+            participants={participants}
+          />
         </div>
       </div>
-    </>
+    </FlowStack>
+  )
+}
+
+/** Where the flow's overview goes once it is specced: what its captures add up to. */
+function OverviewPlaceholder() {
+  return (
+    <div className="mb-6 rounded-xl border border-dashed border-line px-5 py-6 text-sm text-muted">
+      <div className="mb-1 font-medium text-fg">Flow overview</div>
+      Coming soon: this flow across all its captures. Until then, open a capture below to see its
+      timeline and findings.
+    </div>
+  )
+}
+
+function FlowBody({
+  flow,
+  captures,
+  requests,
+  participants,
+}: {
+  flow: Flow
+  captures: CaptureSummary[]
+  requests: CaptureRequest[]
+  participants: Participant[]
+}) {
+  return (
+    <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_360px]">
+      <Card className="self-start">
+        <CardHeader title={`Captures (${captures.length})`} />
+        {captures.length === 0 ? (
+          <Empty icon={<ListVideo className="size-6" />} title="Not captured yet">
+            Ask participants to capture it. When they click the ModCap toolbar icon they see your
+            request, and the icon shows a red badge until they do.
+          </Empty>
+        ) : (
+          <CaptureTable captures={captures} showFlow={false} />
+        )}
+      </Card>
+      <div className="space-y-6">
+        <RequestForm flow={flow} participants={participants} requests={requests} />
+        {requests.length > 0 && <Requests flowId={flow.id} requests={requests} />}
+      </div>
+    </div>
   )
 }
 
@@ -202,7 +239,10 @@ function RequestForm({
       {participants.length === 0 ? (
         <p className="p-4 text-sm text-muted">
           This project has no participants yet.{' '}
-          <Link to={`/projects/${flow.projectId}`} className="text-accent hover:underline">
+          <Link
+            to={`/projects/${flow.projectId}/participants`}
+            className="text-accent hover:underline"
+          >
             Add one
           </Link>{' '}
           first.
@@ -238,7 +278,7 @@ function RequestForm({
                       {p.role && <span className="text-muted"> · {p.role}</span>}
                     </span>
                     <span className="shrink-0 text-xs text-muted">
-                      {asked ? 'asked' : p.linkedAt ? '' : 'not linked yet'}
+                      {asked ? 'asked' : p.access === 'connected' ? '' : 'not connected yet'}
                     </span>
                   </label>
                 </li>

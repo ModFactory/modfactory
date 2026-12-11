@@ -36,27 +36,38 @@ ModFactory is one Node.js app plus one browser extension, in one repo.
 ## Key flows
 
 ### Terms
-- **Flow**: a named business task in a project, such as *Add Customer* (`flw_`). An admin creates it in the console, or a participant names it in ModCap when they start recording. Names are unique per project, ignoring case.
-- **Capture**: one participant's recording of one flow (`cap_`). A flow collects many captures: *Add Customer* captured by three people is one flow with three captures. Events, screenshots, narration and findings belong to a capture.
+- **Flow**: a named business task in a project, such as *Add Customer* (`flw_`). An admin creates it in the console, or a participant names it in ModCap when they start recording. Names are unique per project, ignoring case. Flows carry free-form tags (`PATCH /api/flows/:id {tags}`, stored as a JSON list on the flow): one of each ignoring case, and a tag the project already uses keeps the project's spelling. The console's flow list filters by them; a flow must have every tag picked.
+- **Capture**: one participant's recording of one flow (`cap_`). A flow collects many captures: *Add Customer* captured by three people is one flow with three captures. Events, screenshots, narration and findings belong to a capture. An admin can name a capture (`PATCH /api/captures/:id {name}`, empty clears it) to mark a variation of the flow, such as an exception case or a bug demo. The name is separate from `title`, the one-line description the AI writes when it processes the capture, so processing never replaces it. Unnamed captures go by participant and date.
 - **Capture request**: an admin asking a participant to capture a flow (`req_`), with an optional note. Status: `pending` → `in_progress` (ModCap started a capture for it) → `captured`, or `declined` (by the participant) or `cancelled` (by the admin). A participant has at most one open request per flow.
 
 ModCap 0.2 called a capture a "flow". Migration `0002` turned each of those into a flow with one capture, keeping the old id for the flow and giving the capture the same suffix with `cap_`.
 
 ### Pairing (one-click setup)
-1. Admin adds a participant; the server issues a 6-digit code.
-2. Admin sends `https://<server>/connect?code=482913`.
+1. Admin adds a participant and clicks **Invite**. The server makes a one-time secret (`mfinv_…`, stored only as a hash) that expires in 7 days, and returns `https://<server>/connect?code=<secret>` with an invite message. If `MODFACTORY_SMTP_URL` is set and the participant has an email address, the server emails the invite (nodemailer, plain text; it never calls an email API, so any SMTP service works) and records where it went. Otherwise, or if sending fails, the console shows the message to copy, or to open in the admin's own mail app. The SMTP address holds a password: it is never logged or returned, and mail server errors are scrubbed of it.
+2. Admin sends the link to the participant.
 3. The page embeds `<meta name="modfactory-config" content='{"v":1,"serverUrl":...}'>`.
 4. ModCap's content script spots the tag and answers `modfactory:hello`. The page shows *Extension detected*, or *Not installed or disabled* after about a second.
 5. On **Connect**, ModCap opens its own confirmation window that shows the server address. Only after the user confirms does it call `POST /api/ext/link {code}`, which returns a long-lived extension token (stored hashed on the server).
 
 The confirmation step is what stops a hostile page from planting a fake tag and pointing ModCap at its own server.
 
+ModCap 0.4 keeps a link per project (`links` in `chrome.storage.local`, keyed by server address plus participant id), on one server or several. A new invite adds a project; inviting the same project again replaces its link. It polls each one for requests, and the popup's **Save to** picks where the next recording goes. Older ModCaps hold one link, and a new one replaces it.
+
+Opening the page doesn't use the link up, so email scanners that open links can't spend it. Only `POST /api/ext/link` does, after the participant clicks Connect. A used link answers 409 ("already used"), an expired one 410.
+
+A participant's **access** is derived from these fields: `not_invited`, `invited`, `invite_expired`, `connected` or `disabled`. Inviting again replaces the link and clears the extension token at once, which is how access is reset (a lost laptop, a new computer).
+
+Participants are disabled, never deleted, so their captures and findings stay. Disabling clears the extension token (ModCap gets a 401), makes their link refuse (403) and cancels their open capture requests. A disabled participant can't be invited or asked to capture. Enabling puts them back at `not_invited`: they need a new link.
+
 ### Capture
 `POST /api/ext/captures {requestId | flowId | flowName}` → `POST /api/ext/captures/:id/events` (batches of up to 500, idempotent per `seq`) → `POST /api/ext/captures/:id/stop`. Screenshots arrive as data URLs and are stored as blob files. Every write publishes a live event to the console over SSE.
 
 Starting with `flowName` finds the flow by name or creates it. Starting with `flowId` answers the participant's oldest pending request for that flow, if there is one. Stopping marks the capture's request `captured`.
 
-ModCap 0.2's routes still work: `POST /api/ext/flows` starts a capture under a new flow named after the page, and `/api/ext/flows/:id/{events,stop,audio}` accept its ids. ModCap 0.3 falls back to them when a server has no `/api/ext/captures`.
+ModCap 0.2's routes still work: `POST /api/ext/flows` starts a capture under a new flow named after the page, and `/api/ext/flows/:id/{events,stop}` accept its ids. ModCap 0.3 falls back to them when a server has no `/api/ext/captures`.
+
+### Captures saved on the participant's computer
+ModCap can also record with no server: **Save to → This computer**, or **Record without ModFactory** before linking anything. Events go into the extension's IndexedDB (`lib/localStore.ts`) instead of the server, screenshots as PNG files, and what was said as `transcript` events, as for a server. When the participant stops, ModCap opens its Save page, which asks for a folder with the File System Access API (no extension permission) and writes a new subfolder: `index.html` (the static viewer, `lib/viewer.html`), `capture.json` (`format: "modcap.capture"`, every event), `capture.js` (the same data, because a page opened from disk can't fetch JSON) and `screenshots/`. Then ModCap deletes its copy. There are no findings or diagrams: those come from the developer's AI, through a server. Recordings not yet saved are listed in the popup.
 
 ### Capture requests
 The admin picks participants on a flow's page and sends a request (`POST /api/flows/:id/requests`). ModCap polls `GET /api/ext/requests` once a minute with `chrome.alarms`, shows the number of open requests as a red badge on its toolbar icon (REC while recording), and opens its own request window once for each new request. The participant starts the capture from there or from the popup, or declines it (`POST /api/ext/requests/:id/decline`).
@@ -87,7 +98,7 @@ Each processed capture gets three Mermaid diagrams, for people to paste into Git
 - **Default port 6633**, which spells MODF on a phone keypad. IANA lists 6633 for OpenFlow, which is very unlikely on a developer laptop. Override with `MODFACTORY_PORT`.
 - **Stateless MCP.** A fresh server per request, attributed to the token's user, so the server scales horizontally with no sticky sessions.
 - **REST for ingest, MCP for AI.** The design doc says ModCap uploads "through its MCP interface". It uses plain REST instead, because MCP is built for model tool calls, not bulk streaming uploads. Both paths go through the same `domain.ts`.
-- **Narration is transcribed on the server, locally.** ModCap records the mic in an offscreen document (a service worker can't), cuts the audio into clips at pauses, and uploads each clip to `/api/ext/captures/:id/audio`. The server stores it and runs Whisper (transformers.js + ONNX Runtime, CPU) on it, then returns the segments. ModCap puts `audio` and `transcript` events on the timeline itself, so sequence numbers stay its own. No audio leaves the server and there are no API keys. The browser's speech API was ruled out because it sends audio to Google and can't choose a microphone. Mic permission is granted once on ModCap's `mic.html` page, because Chrome only shows the prompt on a visible page.
+- **Narration is transcribed in ModCap, and only the words leave the participant's computer.** ModCap listens in an offscreen document (a service worker can't), cuts the audio into clips at pauses, and transcribes each clip there, in a worker (`lib/transcribe.worker.ts`), with Whisper base.en on ONNX Runtime's CPU build (transformers.js). Model and runtime ship inside ModCap (`scripts/fetch-model.mjs` puts the model, about 77 MB and not in git, into `public/models/` before `dev`, `build` and `zip`), so nothing is downloaded and there are no API keys. The offscreen document sends the background `transcript` lines and drops the audio; at Stop it finishes the last clips (up to a minute) before closing. ModFactory never receives or stores audio: the capture event schema has no audio event, and servers that stored voice clips before delete them at startup. The browser's speech API was ruled out because it sends audio to Google and can't choose a microphone. Mic permission is granted once on ModCap's `mic.html` page, because Chrome only shows the prompt on a visible page.
 - **SQLite first.** Zero setup on localhost. A Postgres option for shared deployments is an open item.
 
 ## Open items

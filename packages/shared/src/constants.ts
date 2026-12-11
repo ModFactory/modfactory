@@ -16,8 +16,21 @@ export const CONNECT_META_NAME = 'modfactory-config'
 /** Header ModCap sends with every ingest call so the server can log versions. */
 export const MODCAP_VERSION_HEADER = 'x-modcap-version'
 
-/** Length of the participant code shown to admins and typed into ModCap. */
-export const PARTICIPANT_CODE_LENGTH = 6
+/** How long a participant's connect link works, unless it's used first. */
+export const INVITE_TTL_DAYS = 7
+
+/**
+ * Where a participant's ModCap access stands. Derived on the server from their invite and
+ * extension token, so the console and the rules agree.
+ */
+export const PARTICIPANT_ACCESS = [
+  'not_invited',
+  'invited',
+  'invite_expired',
+  'connected',
+  'disabled',
+] as const
+export type ParticipantAccess = (typeof PARTICIPANT_ACCESS)[number]
 
 export const ID_PREFIX = {
   user: 'usr',

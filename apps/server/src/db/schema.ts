@@ -57,12 +57,25 @@ export const participants = sqliteTable(
       .references(() => projects.id, { onDelete: 'cascade' }),
     name: text('name').notNull(),
     role: text('role'),
-    code: text('code').notNull().unique(),
+    /** Optional. Where their invite goes, or who the copied invite is addressed to. */
+    email: text('email'),
+    /** Hash of the one-time secret in their connect link. Kept after use, to say "already used". */
+    inviteHash: text('invite_hash').unique(),
+    invitedAt: text('invited_at'),
+    inviteExpiresAt: text('invite_expires_at'),
+    inviteUsedAt: text('invite_used_at'),
+    /** Where the current invite was emailed, if this server sent it. */
+    inviteEmailedTo: text('invite_emailed_to'),
     /** Hash of the bearer token ModCap received when it linked. */
     extTokenHash: text('ext_token_hash').unique(),
     linkedAt: text('linked_at'),
     lastSeenAt: text('last_seen_at'),
     modcapVersion: text('modcap_version'),
+    /**
+     * Set when an admin disables them: no ModCap access, no requests; their captures stay.
+     * The column kept the name it had when this was called "deactivated".
+     */
+    disabledAt: text('deactivated_at'),
     createdAt: createdAt(),
   },
   (t) => [index('participants_project_idx').on(t.projectId)],
@@ -78,6 +91,8 @@ export const flows = sqliteTable(
       .references(() => projects.id, { onDelete: 'cascade' }),
     name: text('name').notNull(),
     description: text('description'),
+    /** Labels to sort and filter flows by, typed freely. The project's tags are its flows' tags. */
+    tags: text('tags', { mode: 'json' }).$type<string[]>().notNull().default(sql`'[]'`),
     createdBy: text('created_by').references(() => users.id, { onDelete: 'set null' }),
     createdAt: createdAt(),
   },
@@ -98,6 +113,9 @@ export const captures = sqliteTable(
     participantId: text('participant_id')
       .notNull()
       .references(() => participants.id, { onDelete: 'cascade' }),
+    /** A person's name for it, such as an exception case or a bug demo. The AI never sets it. */
+    name: text('name'),
+    /** The AI's one-line description, written when it processes the capture. */
     title: text('title'),
     summary: text('summary'),
     status: text('status', { enum: ['capturing', 'unprocessed', 'processing', 'processed'] })
