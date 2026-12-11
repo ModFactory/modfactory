@@ -8,13 +8,13 @@ Everything the [Chrome Web Store developer dashboard](https://chrome.google.com/
 npm run build:modcap        # from the repo root: builds and zips
 ```
 
-Upload `apps/modcap/.output/modcap-<version>-chrome.zip`. Every upload needs a higher `version` in `wxt.config.ts` than the last one the store accepted.
+Upload `apps/modcap/dist/modcap-<version>-chrome.zip`. Every upload needs a higher `version` in `wxt.config.ts` than the last one the store accepted.
 
 ## Store listing tab
 
 **Name** (from the manifest): ModCap
 
-**Summary** (from the manifest, 132 characters max): Record how people really use your legacy web app, with their narration, and send it to your team's ModFactory server.
+**Summary** (from the manifest, 132 characters max): Record real workflows in legacy web apps: clicks, screens, API calls and narration in sync, ready for your AI to turn into specs.
 
 **Category:** Developer Tools
 
@@ -42,12 +42,12 @@ ModCap needs a ModFactory server to work. Learn more at https://modfactory.dev
 
 **Graphic assets** (in `assets/`, exported from the Illustrator sources in `brand/`; the extension's own icons in `public/icon/` and `brand/modcap-icon.svg` are drawn from `brand/store-icon-128.ai`):
 
-| Asset | File | Status |
-| --- | --- | --- |
-| Store icon, 128×128 | `assets/store-icon-128.png` | Ready (96×96 artwork, transparent padding) |
-| Small promo tile, 440×280 | `assets/small-promo-440x280.png` | Ready |
-| Screenshots, 1280×800, 1 to 5 | not made yet | **To do:** see below |
-| Marquee promo tile, 1400×560 | — | Optional, skip |
+| Asset                         | File                             | Status                                     |
+| ----------------------------- | -------------------------------- | ------------------------------------------ |
+| Store icon, 128×128           | `assets/store-icon-128.png`      | Ready (96×96 artwork, transparent padding) |
+| Small promo tile, 440×280     | `assets/small-promo-440x280.png` | Ready                                      |
+| Screenshots, 1280×800, 1 to 5 | not made yet                     | **To do:** see below                       |
+| Marquee promo tile, 1400×560  | —                                | Optional, skip                             |
 
 Screenshots to take (1280×800, a real app with demo data, nothing confidential):
 
@@ -68,11 +68,12 @@ Record a person's use of a web application (pages, clicks, form input, the page'
 
 **Permission justifications:**
 
-| Permission | Justification |
-| --- | --- |
-| `storage` | Saves the linked ModFactory server address and access token, the state of the recording in progress (so it survives a service worker restart), and recorded events not yet sent. |
-| `scripting` | Injects ModCap's own bundled content scripts into tabs that were already open when ModCap was installed or updated, and into a tab when the user starts recording in it, so recording works without reloading the page. No remote code is injected. |
-| `offscreen` | Records the user's microphone narration during a recording. A service worker cannot use getUserMedia, so an offscreen document with reason USER_MEDIA holds the microphone stream. |
+| Permission                   | Justification                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `storage`                    | Saves the linked ModFactory server address and access token, the microphone the user chose, a link to their last recording, which capture requests it has already shown, the state of the recording in progress (so it survives a service worker restart), and recorded events not yet sent. Nothing is stored about pages outside a recording.                                                                                                                                                                                                               |
+| `scripting`                  | Injects ModCap's own bundled content scripts into tabs that were already open when ModCap was installed or updated, and into a tab when the user starts recording in it, so recording works without reloading the page. No remote code is injected.                                                                                                                                                                                                                                                                                                           |
+| `offscreen`                  | Records the user's microphone narration during a recording. A service worker cannot use getUserMedia, so an offscreen document with reason USER_MEDIA holds the microphone stream.                                                                                                                                                                                                                                                                                                                                                                            |
+| `alarms`                     | Checks the linked ModFactory server about once a minute for capture requests: the user's admin can ask them to record a task. ModCap shows the number of open requests on its toolbar badge and opens a window for a new one. Nothing is sent from pages; only the server is contacted.                                                                                                                                                                                                                                                                       |
 | Host permission `<all_urls>` | ModCap records the user's own line-of-business web app, which can be on any domain, including internal hosts and localhost, so the domains cannot be listed in advance. The content scripts must run at document_start to see the page's first network requests, and captureVisibleTab needs host access for screenshots. Outside a recording, the scripts only check whether the tab is being recorded and discard everything. The same script recognizes the user's self-hosted ModFactory server's connect page, whose address is also unknown in advance. |
 
 **Remote code:** No, I am not using remote code. (All JavaScript is in the package. ModCap sends data to the user's server but never loads code from it.)

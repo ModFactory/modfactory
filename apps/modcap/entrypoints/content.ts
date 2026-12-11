@@ -63,12 +63,12 @@ export default defineContentScript({
 
     const bar = createRecordingBar(
       async () => {
-        const res = await sendToBackground<Result>({ type: 'stopFlow' }).catch(() => null)
+        const res = await sendToBackground<Result>({ type: 'stopCapture' }).catch(() => null)
         return !!res?.ok
       },
       async () => {
-        const { mic, flow } = await sendToBackground<PublicState>({ type: 'getState' })
-        const early = !flow || Date.now() - flow.startedAt < 15_000
+        const { mic, capture } = await sendToBackground<PublicState>({ type: 'getState' })
+        const early = !capture || Date.now() - capture.startedAt < 15_000
         if (mic.status === 'off') return null
         if (!mic.live)
           return mic.error

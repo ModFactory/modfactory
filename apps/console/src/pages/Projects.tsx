@@ -58,7 +58,8 @@ export function ProjectsPage() {
                 )}
                 <div className="mt-4 flex gap-3 text-xs text-muted">
                   <span>
-                    {p.flowCount ?? 0} flow{p.flowCount === 1 ? '' : 's'}
+                    {p.flowCount ?? 0} flow{p.flowCount === 1 ? '' : 's'} · {p.captureCount ?? 0}{' '}
+                    capture{p.captureCount === 1 ? '' : 's'}
                   </span>
                   <span>Created {timeAgo(p.createdAt)}</span>
                 </div>

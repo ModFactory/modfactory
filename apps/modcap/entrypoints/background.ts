@@ -1,8 +1,9 @@
-import { type CaptureEvent, ConnectConfig } from '@modfactory/shared'
+import { type CaptureEvent, ConnectConfig, type ExtFlow, type ExtRequest } from '@modfactory/shared'
 import { ApiError, api, normalizeServerUrl } from '@/lib/api'
 import type {
   BgRequest,
   CaptureStatus,
+  CaptureTarget,
   MicHealth,
   OffscreenRequest,
   PendingConnect,
@@ -13,16 +14,18 @@ import type {
 } from '@/lib/messages'
 import { type Clip, getMic, HEARD_LEVEL, micStatus, openMicSetup, updateMic } from '@/lib/mic'
 import {
-  type FlowState,
-  getFlow,
-  getLastFlow,
+  type CaptureState,
+  getCapture,
+  getLastCapture,
   getLink,
+  getSeenRequests,
   type LinkState,
   loadQueue,
   saveQueue,
-  setFlow,
-  setLastFlow,
+  setCapture,
+  setLastCapture,
   setLink,
+  setSeenRequests,
 } from '@/lib/storage'
 
 type QueuedEvent = CaptureEvent & { seq: number }
@@ -32,6 +35,16 @@ const FLUSH_AT = 100
 const MAX_BATCH = 100
 const MAX_SCREENSHOTS_PER_BATCH = 8
 const SCREENSHOT_MIN_GAP_MS = 1000
+/** How often to check the server for new capture requests. */
+const POLL_ALARM = 'requests'
+const POLL_MINUTES = 1
+/** Open requests and the project's flows, as of the last check. chrome.storage.session. */
+const INBOX_KEY = 'inbox'
+interface Inbox {
+  requests: ExtRequest[]
+  /** Null: the server is from before flows. */
+  flows: ExtFlow[] | null
+}
 
 export default defineBackground(() => {
   let queue: QueuedEvent[] = []
@@ -44,11 +57,11 @@ export default defineBackground(() => {
   let lastError: string | null = null
   let lastScreenshotAt = 0
 
-  /** Serializes flow-state read-modify-write across concurrent messages. */
-  let flowLock: Promise<unknown> = Promise.resolve()
-  const withFlow = <T>(fn: (flow: FlowState | null) => Promise<T>): Promise<T> => {
-    const next = flowLock.then(async () => fn(await getFlow()))
-    flowLock = next.catch(() => {})
+  /** Serializes capture-state read-modify-write across concurrent messages. */
+  let captureLock: Promise<unknown> = Promise.resolve()
+  const withCapture = <T>(fn: (capture: CaptureState | null) => Promise<T>): Promise<T> => {
+    const next = captureLock.then(async () => fn(await getCapture()))
+    captureLock = next.catch(() => {})
     return next
   }
 
@@ -64,11 +77,11 @@ export default defineBackground(() => {
   /* ----------------------------- state ----------------------------- */
 
   async function publicState(): Promise<PublicState> {
-    await queueLoaded
-    const [link, flow, last, mic] = await Promise.all([
+    await Promise.all([queueLoaded, inboxLoaded])
+    const [link, capture, last, mic] = await Promise.all([
       getLink(),
-      getFlow(),
-      getLastFlow(),
+      getCapture(),
+      getLastCapture(),
       getMic(),
     ])
     return {
@@ -77,22 +90,26 @@ export default defineBackground(() => {
       linked: !!link.token,
       participant: link.participant,
       project: link.project,
-      flow: flow
+      capture: capture
         ? {
-            id: flow.id,
-            startedAt: flow.startedAt,
-            eventCount: flow.nextSeq,
+            id: capture.id,
+            startedAt: capture.startedAt,
+            eventCount: capture.nextSeq,
             pending: queue.length,
+            flowName: capture.flow?.name || null,
           }
         : null,
-      lastFlow: last
+      lastCapture: last
         ? {
             id: last.id,
-            url: `${last.serverUrl}/flows/${last.id}`,
+            url: `${last.serverUrl}/${last.legacy ? 'flows' : 'captures'}/${last.id}`,
             eventCount: last.eventCount,
             endedAt: last.endedAt,
+            flowName: last.flowName || null,
           }
         : null,
+      requests: link.token ? inbox.requests : [],
+      flows: link.token ? inbox.flows : [],
       lastError,
       mic: {
         status: micStatus(mic),
@@ -106,9 +123,21 @@ export default defineBackground(() => {
     }
   }
 
-  async function setBadge(capturing: boolean) {
-    await browser.action.setBadgeText({ text: capturing ? 'REC' : '' })
-    if (capturing) await browser.action.setBadgeBackgroundColor({ color: '#ef4444' })
+  /** REC while recording; otherwise how many captures the participant has been asked for. */
+  async function updateBadge() {
+    await inboxLoaded
+    const [capture, link] = await Promise.all([getCapture(), getLink()])
+    const open = link.token ? inbox.requests.length : 0
+    const text = capture ? 'REC' : open ? String(open) : ''
+    await browser.action.setBadgeText({ text })
+    if (text) await browser.action.setBadgeBackgroundColor({ color: '#ef4444' })
+    await browser.action.setTitle({
+      title: capture
+        ? 'ModCap: recording'
+        : open
+          ? `ModCap: ${open} capture request${open === 1 ? '' : 's'}`
+          : 'ModCap',
+    })
   }
 
   /** Returns false when the tab has no content script (chrome:// page, or not loaded yet). */
@@ -152,6 +181,7 @@ export default defineBackground(() => {
         project: res.project,
       })
       lastError = null
+      void refreshInbox()
       return { ok: true, participantName: res.participant.name }
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) }
@@ -171,9 +201,10 @@ export default defineBackground(() => {
   /** Popup opened: make sure the server still knows this link. */
   async function checkLink(): Promise<Result> {
     const link = await getLink()
-    if (!link.token || (await getFlow())) return { ok: true }
+    if (!link.token || (await getCapture())) return { ok: true }
     try {
       await api.me(link.serverUrl, link.token)
+      await refreshInbox({ prompt: false })
       return { ok: true }
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
@@ -185,9 +216,10 @@ export default defineBackground(() => {
   }
 
   async function unlink(): Promise<Result> {
-    if (await getFlow()) await stopFlow()
+    if (await getCapture()) await stopCapture()
     const current = await getLink()
     await setLink({ ...current, token: null, participant: null, project: null })
+    await updateBadge()
     return { ok: true }
   }
 
@@ -206,7 +238,7 @@ export default defineBackground(() => {
     starting: false,
   }
 
-  /** A note on the flow's timeline about the voice recording, for the reader and for support. */
+  /** A note on the capture's timeline about the voice recording, for the reader and for support. */
   const voiceNote = (label: string) =>
     enqueue(null, [{ type: 'marker', label: `Voice: ${label}`, ts: Date.now() }])
 
@@ -243,7 +275,7 @@ export default defineBackground(() => {
 
   const toRecorder = <T>(msg: OffscreenRequest) => browser.runtime.sendMessage(msg) as Promise<T>
 
-  /** Start recording narration for a flow. Never fails the flow: clicks are still captured. */
+  /** Start recording narration for a capture. Never fails the capture: clicks are still captured. */
   async function startNarration(startedAt: number, fresh = true) {
     if (narration.starting) return
     narration.starting = true
@@ -282,7 +314,7 @@ export default defineBackground(() => {
       const res = await toRecorder<
         | { ok: true; label: string | null; usedDefault: boolean }
         | { ok: false; error: string; name: string; permission: PermissionState | 'unknown' }
-      >({ target: 'offscreen', type: 'start', deviceId: mic.deviceId, flowStartedAt: startedAt })
+      >({ target: 'offscreen', type: 'start', deviceId: mic.deviceId, captureStartedAt: startedAt })
       if (res.ok) {
         narration.live = true
         if (res.usedDefault) await updateMic({ deviceId: 'default', label: res.label })
@@ -306,10 +338,10 @@ export default defineBackground(() => {
   // Mic fixed in the setup window while recording (or the device changed): start voice now.
   browser.storage.onChanged.addListener((changes, area) => {
     if (area !== 'local' || !changes.mic) return
-    void getFlow().then(async (flow) => {
-      if (!flow || narration.live || narration.starting) return
+    void getCapture().then(async (capture) => {
+      if (!capture || narration.live || narration.starting) return
       const mic = await getMic()
-      if (micStatus(mic) === 'ready') await startNarration(flow.startedAt, false)
+      if (micStatus(mic) === 'ready') await startNarration(capture.startedAt, false)
     })
   })
 
@@ -339,15 +371,15 @@ export default defineBackground(() => {
     narration.recent = []
   }
 
-  /** Send a clip to the server for transcription, then put it on the flow's timeline. */
+  /** Send a clip to the server for transcription, then put it on the capture's timeline. */
   function uploadClip(clip: Clip) {
     const job = (async () => {
-      const [flow, link] = await Promise.all([getFlow(), getLink()])
-      if (!flow || !link.token) return
+      const [capture, link] = await Promise.all([getCapture(), getLink()])
+      if (!capture || !link.token) return
       for (let attempt = 0; attempt < 4; attempt++) {
         try {
-          const res = await api.uploadAudio(link.serverUrl, link.token, flow.id, clip)
-          const at = flow.startedAt
+          const res = await api.uploadAudio(link.serverUrl, link.token, capture, clip)
+          const at = capture.startedAt
           await enqueue(null, [
             { type: 'audio', blobId: res.blobId, durationMs: clip.durationMs, ts: at + clip.t },
             ...res.segments.map((seg) => ({
@@ -375,29 +407,44 @@ export default defineBackground(() => {
 
   /* ------------------------------ flows ----------------------------- */
 
-  async function startFlow(): Promise<Result> {
+  /** The tab to record: the active tab of the browser window used last (not a ModCap window). */
+  async function activeTab() {
+    const win = await browser.windows.getLastFocused({ windowTypes: ['normal'] }).catch(() => null)
+    if (win?.id === undefined) return undefined
+    const [tab] = await browser.tabs.query({ active: true, windowId: win.id })
+    return tab
+  }
+
+  async function startCapture(target: CaptureTarget): Promise<Result> {
     const link = await getLink()
     if (!link.token) return { ok: false, error: 'Link ModCap to ModFactory first.' }
-    if (await getFlow()) return { ok: false, error: 'A flow is already being captured.' }
-    const [tab] = await browser.tabs.query({ active: true, currentWindow: true })
-    if (!tab?.id) return { ok: false, error: 'No active tab to capture.' }
+    if (await getCapture()) return { ok: false, error: 'ModCap is already recording.' }
+    const tab = await activeTab()
+    if (!tab?.id) return { ok: false, error: 'No active tab to record.' }
 
     const startedAt = Date.now()
     try {
-      const { flowId } = await api.startFlow(link.serverUrl, link.token, {
-        startUrl: tab.url,
-        title: tab.title || undefined,
-        startedAt: new Date(startedAt).toISOString(),
-      })
+      const { captureId, flow, legacy } = await api.startCapture(
+        link.serverUrl,
+        link.token,
+        { ...target, startUrl: tab.url, startedAt: new Date(startedAt).toISOString() },
+        tab.title || undefined,
+      )
       await queueLoaded
       queue = []
       await saveQueue(queue)
-      await setFlow({ id: flowId, startedAt, nextSeq: 0, tabIds: [tab.id] })
-      await setLastFlow(null)
+      await setCapture({
+        id: captureId,
+        startedAt,
+        nextSeq: 0,
+        tabIds: [tab.id],
+        ...(legacy ? { legacy } : { flow }),
+      })
+      await setLastCapture(null)
       lastError = null
-      await setBadge(true)
+      await updateBadge()
       await enqueue(tab.id, [
-        { type: 'marker', label: 'Flow started', url: tab.url, ts: startedAt },
+        { type: 'marker', label: 'Capture started', url: tab.url, ts: startedAt },
       ])
       // The injected content script asks for its status on load, so no push is needed after injecting.
       if (!(await pushStatus(tab.id, { type: 'captureStatus', capturing: true, startedAt })))
@@ -410,31 +457,33 @@ export default defineBackground(() => {
         await forgetLink()
         return { ok: false, error: STALE_LINK }
       }
+      // A request that was cancelled, or a flow that was deleted: show what's current.
+      if (err instanceof ApiError && (err.status === 404 || err.status === 409)) void refreshInbox()
       return { ok: false, error: err instanceof Error ? err.message : String(err) }
     }
   }
 
-  async function stopFlow(): Promise<Result> {
-    if (!(await getFlow())) return { ok: true }
+  async function stopCapture(): Promise<Result> {
+    if (!(await getCapture())) return { ok: true }
     const link = await getLink()
     const stoppedAt = Date.now()
-    // The last words are usually the best ones: get them transcribed before closing the flow.
+    // The last words are usually the best ones: get them transcribed before closing the capture.
     await stopNarration()
-    await enqueue(null, [{ type: 'marker', label: 'Flow stopped', ts: stoppedAt }])
-    // Take the flow out of storage atomically, so no tab can add events after the stop marker.
-    const flow = await withFlow(async (f) => {
-      await setFlow(null)
+    await enqueue(null, [{ type: 'marker', label: 'Capture stopped', ts: stoppedAt }])
+    // Take the capture out of storage atomically, so no tab can add events after the stop marker.
+    const capture = await withCapture(async (f) => {
+      await setCapture(null)
       return f
     })
-    if (!flow) return { ok: true }
-    await setBadge(false)
-    for (const tabId of flow.tabIds)
+    if (!capture) return { ok: true }
+    await updateBadge()
+    for (const tabId of capture.tabIds)
       await pushStatus(tabId, { type: 'captureStatus', capturing: false, startedAt: null })
 
     // Drain what's left, then tell the server we're done. The server refuses events after stop.
-    const total = flow.nextSeq
+    const total = capture.nextSeq
     for (let attempt = 0; attempt < 5 && queue.some((e) => e.seq < total); attempt++) {
-      await flush(flow, link, true)
+      await flush(capture, link, true)
       if (queue.length) await sleep(1000 * (attempt + 1))
     }
     if (queue.length) lastError = `${queue.length} events could not be sent and were dropped.`
@@ -443,16 +492,20 @@ export default defineBackground(() => {
 
     if (link.token) {
       try {
-        await api.stopFlow(link.serverUrl, link.token, flow.id, {
+        await api.stopCapture(link.serverUrl, link.token, capture, {
           endedAt: new Date().toISOString(),
           totalEvents: total,
         })
-        await setLastFlow({
-          id: flow.id,
+        await setLastCapture({
+          id: capture.id,
           serverUrl: link.serverUrl,
           eventCount: total,
           endedAt: Date.now(),
+          flowName: capture.flow?.name,
+          legacy: capture.legacy,
         })
+        // Its request (if any) is captured now.
+        void refreshInbox()
       } catch (err) {
         lastError = err instanceof Error ? err.message : String(err)
         return { ok: false, error: lastError }
@@ -461,26 +514,119 @@ export default defineBackground(() => {
     return { ok: true }
   }
 
+  /* ------------------------- capture requests ----------------------- */
+
+  let inbox: Inbox = { requests: [], flows: [] }
+  const inboxLoaded = browser.storage.session
+    .get(INBOX_KEY)
+    .then(({ [INBOX_KEY]: saved }) => {
+      if (saved) inbox = saved as Inbox
+    })
+    .catch(() => {})
+  let refreshing: Promise<void> | null = null
+
+  /**
+   * Fetch open requests and the project's flows; update the badge; prompt for new requests.
+   * `prompt: false` when the popup asked: it lists them itself.
+   */
+  function refreshInbox({ prompt = true } = {}): Promise<void> {
+    if (refreshing) return refreshing
+    refreshing = (async () => {
+      await inboxLoaded
+      const link = await getLink()
+      if (!link.token) return
+      try {
+        const [r, f] = await Promise.all([
+          api.requests(link.serverUrl, link.token),
+          api.flows(link.serverUrl, link.token),
+        ])
+        inbox = { requests: r.requests, flows: f.flows }
+      } catch (err) {
+        if (!(err instanceof ApiError)) return
+        if (err.routeMissing) inbox = { requests: [], flows: null }
+        else if (err.status === 401) {
+          if (!(await getCapture())) await forgetLink()
+          inbox = { requests: [], flows: [] }
+        } else return // Offline or server down: keep what we had.
+      }
+      await browser.storage.session.set({ [INBOX_KEY]: inbox })
+      await updateBadge()
+      await promptForNewRequests(prompt)
+    })().finally(() => {
+      refreshing = null
+    })
+    return refreshing
+  }
+
+  /**
+   * Open the request window once for each new request. Not while recording: the participant
+   * sees it when they stop, from the badge. With `open` false, only mark them seen.
+   */
+  async function promptForNewRequests(open: boolean) {
+    if (await getCapture()) return
+    const seen = new Set(await getSeenRequests())
+    const fresh = inbox.requests.filter((r) => r.status === 'pending' && !seen.has(r.id))
+    for (const r of fresh) seen.add(r.id)
+    await setSeenRequests(inbox.requests.map((r) => r.id).filter((id) => seen.has(id)))
+    if (!fresh.length || !open) return
+
+    const url = browser.runtime.getURL('/request.html')
+    const [already] = await browser.runtime.getContexts({
+      contextTypes: ['TAB'],
+      documentUrls: [url],
+    })
+    if (already?.windowId !== undefined && already.windowId >= 0) {
+      // It shows every open request, so the new one is there too.
+      await browser.windows.update(already.windowId, { focused: true }).catch(() => {})
+      return
+    }
+    await browser.windows.create({ url, type: 'popup', width: 420, height: 560, focused: true })
+  }
+
+  async function declineRequest(requestId: string): Promise<Result> {
+    const link = await getLink()
+    if (!link.token) return { ok: false, error: 'Link ModCap to ModFactory first.' }
+    try {
+      await api.declineRequest(link.serverUrl, link.token, requestId)
+    } catch (err) {
+      // Already cancelled by the admin, or answered: either way it's no longer open.
+      if (!(err instanceof ApiError && (err.status === 404 || err.status === 409)))
+        return { ok: false, error: err instanceof Error ? err.message : String(err) }
+    }
+    inbox = { ...inbox, requests: inbox.requests.filter((r) => r.id !== requestId) }
+    await browser.storage.session.set({ [INBOX_KEY]: inbox })
+    await updateBadge()
+    void refreshInbox()
+    return { ok: true }
+  }
+
+  void browser.alarms.get(POLL_ALARM).then((alarm) => {
+    if (!alarm) void browser.alarms.create(POLL_ALARM, { periodInMinutes: POLL_MINUTES })
+  })
+  browser.alarms.onAlarm.addListener((alarm) => {
+    if (alarm.name === POLL_ALARM) void refreshInbox()
+  })
+
   /* ------------------------------ queue ----------------------------- */
 
   /**
-   * Stamp events with seq and flow-relative t, queue them, and schedule a flush.
+   * Stamp events with seq and capture-relative t, queue them, and schedule a flush.
    * tabId null means the event comes from the extension itself (markers).
    */
   async function enqueue(tabId: number | null, events: TabEvent[]) {
     if (!events.length) return
     await queueLoaded
-    await withFlow(async (flow) => {
-      if (!flow) return
-      if (tabId !== null && !flow.tabIds.includes(tabId)) return
+    await withCapture(async (capture) => {
+      if (!capture) return
+      if (tabId !== null && !capture.tabIds.includes(tabId)) return
       for (const { ts, ...ev } of events) {
         queue.push({
           ...ev,
-          t: Math.max(0, Math.round(ts - flow.startedAt)),
-          seq: flow.nextSeq++,
+          t: Math.max(0, Math.round(ts - capture.startedAt)),
+          seq: capture.nextSeq++,
         } as QueuedEvent)
       }
-      await setFlow(flow)
+      await setCapture(capture)
     })
     await saveQueue(queue)
     scheduleFlush(queue.length >= FLUSH_AT ? 0 : FLUSH_DELAY_MS)
@@ -492,22 +638,21 @@ export default defineBackground(() => {
   }
 
   async function flushNow() {
-    const [flow, link] = await Promise.all([getFlow(), getLink()])
-    await flush(flow, link, false)
+    const [capture, link] = await Promise.all([getCapture(), getLink()])
+    await flush(capture, link, false)
   }
 
   /** Send queued events in contiguous batches. Safe to retry: the server dedupes on seq. */
-  function flush(flow: FlowState | null, link: LinkState, force: boolean): Promise<void> {
+  function flush(capture: CaptureState | null, link: LinkState, force: boolean): Promise<void> {
     if (flushing) return flushing
     flushing = (async () => {
-      const flowId = flow?.id
-      if (!flowId || !link.token) return
+      if (!capture || !link.token) return
       while (queue.length) {
         const batch = takeBatch()
         const first = batch[0]
         if (!first) break
         try {
-          await api.appendEvents(link.serverUrl, link.token, flowId, {
+          await api.appendEvents(link.serverUrl, link.token, capture, {
             fromSeq: first.seq,
             events: batch.map(({ seq: _seq, ...ev }) => ev as CaptureEvent),
           })
@@ -521,7 +666,7 @@ export default defineBackground(() => {
             err instanceof ApiError &&
             (err.status === 401 || err.status === 404 || err.status === 409)
           ) {
-            // Not retryable: unlinked, flow gone, or flow already stopped.
+            // Not retryable: unlinked, capture gone, or capture already stopped.
             queue = []
             await saveQueue(queue)
             return
@@ -633,28 +778,32 @@ export default defineBackground(() => {
   // Follow popups and new tabs the captured app opens.
   browser.tabs.onCreated.addListener((tab) => {
     if (!tab.id || tab.openerTabId === undefined) return
-    void withFlow(async (flow) => {
-      if (!flow?.tabIds.includes(tab.openerTabId as number)) return
-      flow.tabIds.push(tab.id as number)
-      await setFlow(flow)
+    void withCapture(async (capture) => {
+      if (!capture?.tabIds.includes(tab.openerTabId as number)) return
+      capture.tabIds.push(tab.id as number)
+      await setCapture(capture)
     })
   })
 
   // Re-arm after full page loads; the content script also asks on its own.
   browser.tabs.onUpdated.addListener((tabId, info) => {
     if (info.status !== 'complete') return
-    void getFlow().then(async (flow) => {
-      if (!flow?.tabIds.includes(tabId)) return
-      await pushStatus(tabId, { type: 'captureStatus', capturing: true, startedAt: flow.startedAt })
+    void getCapture().then(async (capture) => {
+      if (!capture?.tabIds.includes(tabId)) return
+      await pushStatus(tabId, {
+        type: 'captureStatus',
+        capturing: true,
+        startedAt: capture.startedAt,
+      })
       void screenshot(tabId)
     })
   })
 
   browser.tabs.onRemoved.addListener((tabId) => {
-    void withFlow(async (flow) => {
-      if (!flow?.tabIds.includes(tabId)) return
-      flow.tabIds = flow.tabIds.filter((id) => id !== tabId)
-      await setFlow(flow)
+    void withCapture(async (capture) => {
+      if (!capture?.tabIds.includes(tabId)) return
+      capture.tabIds = capture.tabIds.filter((id) => id !== tabId)
+      await setCapture(capture)
     })
   })
 
@@ -671,17 +820,22 @@ export default defineBackground(() => {
         return unlink()
       case 'checkLink':
         return checkLink()
-      case 'dismissLastFlow':
-        await setLastFlow(null)
+      case 'dismissLastCapture':
+        await setLastCapture(null)
         return { ok: true }
-      case 'startFlow':
-        return startFlow()
-      case 'stopFlow':
-        return stopFlow()
+      case 'startCapture':
+        return startCapture(msg.target)
+      case 'declineRequest':
+        return declineRequest(msg.requestId)
+      case 'stopCapture':
+        return stopCapture()
       case 'captureStatus': {
-        const flow = await getFlow()
-        const capturing = !!flow && tabId !== undefined && flow.tabIds.includes(tabId)
-        return { capturing, startedAt: capturing ? flow.startedAt : null } satisfies CaptureStatus
+        const capture = await getCapture()
+        const capturing = !!capture && tabId !== undefined && capture.tabIds.includes(tabId)
+        return {
+          capturing,
+          startedAt: capturing ? capture.startedAt : null,
+        } satisfies CaptureStatus
       }
       case 'capture': {
         if (tabId === undefined) return { ok: false }
@@ -730,15 +884,17 @@ export default defineBackground(() => {
     await Promise.all(tabs.map((t) => (t.id ? ensureContentScripts(t.id) : undefined)))
   })
 
-  // Service worker woke up mid-flow: restore badge and send anything left over.
-  void getFlow().then(async (flow) => {
-    await setBadge(!!flow)
-    if (flow) {
+  // Service worker woke up mid-capture: restore badge and send anything left over.
+  void getCapture().then(async (capture) => {
+    await updateBadge()
+    if (capture) {
       const recorders = await browser.runtime.getContexts({ contextTypes: ['OFFSCREEN_DOCUMENT'] })
       narration.live = recorders.length > 0
     }
     await queueLoaded
-    if (flow && queue.length) scheduleFlush(0)
+    if (capture && queue.length) scheduleFlush(0)
+    // Check for requests now, not only at the next alarm.
+    void refreshInbox()
   })
   queueLoaded = queueLoaded.catch(() => {})
 })

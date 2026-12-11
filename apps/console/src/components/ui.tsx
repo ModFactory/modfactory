@@ -1,4 +1,4 @@
-import type { FlowStatus } from '@modfactory/shared'
+import type { CaptureStatus, RequestStatus } from '@modfactory/shared'
 import { Check, Copy, Loader2 } from 'lucide-react'
 import {
   type ButtonHTMLAttributes,
@@ -28,7 +28,7 @@ export function Button({
         variant === 'primary' && 'bg-accent text-white hover:brightness-110',
         variant === 'outline' && 'border border-line bg-panel-2 hover:border-muted/50',
         variant === 'ghost' && 'text-muted hover:bg-panel-2 hover:text-fg',
-        variant === 'danger' && 'text-red-400 hover:bg-red-500/10',
+        variant === 'danger' && 'text-red-700 dark:text-red-400 hover:bg-red-500/10',
         className,
       )}
     >
@@ -102,27 +102,61 @@ export function PageHeader({
   )
 }
 
-const STATUS: Record<FlowStatus, { label: string; cls: string; dot: string }> = {
+const STATUS: Record<CaptureStatus, { label: string; cls: string; dot: string }> = {
   capturing: {
     label: 'Capturing',
-    cls: 'text-rose-300 bg-rose-500/10',
+    cls: 'text-rose-700 dark:text-rose-300 bg-rose-500/10',
     dot: 'bg-rose-400 animate-pulse',
   },
-  unprocessed: { label: 'Unprocessed', cls: 'text-amber-300 bg-amber-500/10', dot: 'bg-amber-400' },
+  unprocessed: {
+    label: 'Unprocessed',
+    cls: 'text-amber-700 dark:text-amber-300 bg-amber-500/10',
+    dot: 'bg-amber-400',
+  },
   processing: {
     label: 'Processing',
-    cls: 'text-sky-300 bg-sky-500/10',
+    cls: 'text-sky-700 dark:text-sky-300 bg-sky-500/10',
     dot: 'bg-sky-400 animate-pulse',
   },
   processed: {
     label: 'Processed',
-    cls: 'text-emerald-300 bg-emerald-500/10',
+    cls: 'text-emerald-700 dark:text-emerald-300 bg-emerald-500/10',
     dot: 'bg-emerald-400',
   },
 }
 
-export function StatusPill({ status }: { status: FlowStatus }) {
+export function StatusPill({ status }: { status: CaptureStatus }) {
   const s = STATUS[status]
+  return (
+    <Pill className={s.cls} dot={s.dot}>
+      {s.label}
+    </Pill>
+  )
+}
+
+const REQUEST_STATUS: Record<RequestStatus, { label: string; cls: string; dot: string }> = {
+  pending: {
+    label: 'Waiting',
+    cls: 'text-amber-700 dark:text-amber-300 bg-amber-500/10',
+    dot: 'bg-amber-400',
+  },
+  in_progress: {
+    label: 'Recording',
+    cls: 'text-rose-700 dark:text-rose-300 bg-rose-500/10',
+    dot: 'bg-rose-400 animate-pulse',
+  },
+  captured: {
+    label: 'Captured',
+    cls: 'text-emerald-700 dark:text-emerald-300 bg-emerald-500/10',
+    dot: 'bg-emerald-400',
+  },
+  declined: { label: 'Declined', cls: 'bg-panel-2 text-muted', dot: 'bg-muted' },
+  cancelled: { label: 'Cancelled', cls: 'bg-panel-2 text-muted', dot: 'bg-muted' },
+}
+
+/** Where a capture request stands, as the admin sees it. */
+export function RequestStatusPill({ status }: { status: RequestStatus }) {
+  const s = REQUEST_STATUS[status]
   return (
     <Pill className={s.cls} dot={s.dot}>
       {s.label}
@@ -172,7 +206,11 @@ export function CopyButton({
         setTimeout(() => setDone(false), 1500)
       }}
     >
-      {done ? <Check className="size-3.5 text-emerald-400" /> : <Copy className="size-3.5" />}
+      {done ? (
+        <Check className="size-3.5 text-emerald-700 dark:text-emerald-400" />
+      ) : (
+        <Copy className="size-3.5" />
+      )}
       {done ? 'Copied' : label}
     </Button>
   )
@@ -223,7 +261,9 @@ export function Spinner() {
 export function ErrorText({ error }: { error: unknown }) {
   if (!error) return null
   return (
-    <p className="text-sm text-red-400">{error instanceof Error ? error.message : String(error)}</p>
+    <p className="text-sm text-red-700 dark:text-red-400">
+      {error instanceof Error ? error.message : String(error)}
+    </p>
   )
 }
 

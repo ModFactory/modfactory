@@ -1,10 +1,11 @@
 import { useQuery } from '@tanstack/react-query'
 import { createBrowserRouter, RouterProvider } from 'react-router'
-import { Shell } from './components/Shell.tsx'
+import { type RouteHandle, Shell } from './components/Shell.tsx'
 import { Spinner } from './components/ui.tsx'
 import { ApiError, api, type Info, type User } from './lib/api.ts'
 import { SessionContext } from './lib/session.ts'
 import { Login } from './pages/Auth.tsx'
+import { CapturePage } from './pages/Capture.tsx'
 import { ConnectAi } from './pages/ConnectAi.tsx'
 import { FlowPage } from './pages/Flow.tsx'
 import { NotFound } from './pages/NotFound.tsx'
@@ -22,6 +23,11 @@ const router = createBrowserRouter([
       { index: true, element: <ProjectsPage /> },
       { path: 'projects/:projectId', element: <ProjectPage /> },
       { path: 'flows/:flowId', element: <FlowPage /> },
+      {
+        path: 'captures/:captureId',
+        element: <CapturePage />,
+        handle: { fullBleed: true } satisfies RouteHandle,
+      },
       { path: 'connect-ai', element: <ConnectAi /> },
       { path: 'settings', element: <SettingsPage /> },
       { path: '*', element: <NotFound /> },

@@ -1,7 +1,7 @@
 /** Console API: everything the admin web app calls. Session-cookie auth. */
 import fs from 'node:fs'
 import { zValidator } from '@hono/zod-validator'
-import { FindingKind, FlowStatus, MCP_PATH } from '@modfactory/shared'
+import { CaptureStatus, FindingKind, MCP_PATH } from '@modfactory/shared'
 import { count, desc, eq } from 'drizzle-orm'
 import { Hono, type MiddlewareHandler } from 'hono'
 import { streamSSE } from 'hono/streaming'
@@ -114,6 +114,9 @@ api.use('/projects/*', requireUser)
 api.use('/projects', requireUser)
 api.use('/flows/*', requireUser)
 api.use('/flows', requireUser)
+api.use('/captures/*', requireUser)
+api.use('/captures', requireUser)
+api.use('/requests/*', requireUser)
 api.use('/participants/*', requireUser)
 api.use('/findings', requireUser)
 api.use('/blobs/*', requireUser)
@@ -151,7 +154,18 @@ api.get('/projects/:id', (c) => {
     project,
     participants: domain.listParticipants(project.id),
     flows: domain.listFlows({ projectId: project.id }),
+    captures: domain.listCaptures({ projectId: project.id }),
   })
+})
+
+const FlowInput = z.object({
+  name: z.string().trim().min(1).max(200),
+  description: z.string().trim().max(2000).nullable().optional(),
+})
+
+api.post('/projects/:id/flows', zValidator('json', FlowInput), (c) => {
+  const flow = domain.createFlow(c.req.param('id'), c.req.valid('json'), actorOf(c.get('user')))
+  return c.json({ flow }, 201)
 })
 
 api.post(
@@ -188,22 +202,76 @@ api.post('/participants/:id/unlink', (c) => {
   return c.json({ ok: true })
 })
 
-api.get(
-  '/flows',
-  zValidator(
-    'query',
-    z.object({ projectId: z.string().optional(), status: FlowStatus.optional() }),
-  ),
-  (c) => c.json({ flows: domain.listFlows(c.req.valid('query')) }),
+api.get('/flows', zValidator('query', z.object({ projectId: z.string().optional() })), (c) =>
+  c.json({ flows: domain.listFlows(c.req.valid('query')) }),
 )
 
 api.get('/flows/:id', (c) => {
   const flow = domain.getFlow(c.req.param('id'))
-  return c.json({ flow, findings: domain.listFindings({ flowId: flow.id }) })
+  return c.json({
+    flow,
+    captures: domain.listCaptures({ flowId: flow.id }),
+    requests: domain.listRequests({ flowId: flow.id }),
+    participants: domain.listParticipants(flow.projectId),
+  })
+})
+
+api.patch('/flows/:id', zValidator('json', FlowInput.partial()), (c) =>
+  c.json({ flow: domain.updateFlow(c.req.param('id'), c.req.valid('json')) }),
+)
+
+api.delete('/flows/:id', (c) => {
+  domain.deleteFlow(c.req.param('id'))
+  return c.json({ ok: true })
+})
+
+/** Ask participants to capture this flow. ModCap shows them the request. */
+api.post(
+  '/flows/:id/requests',
+  zValidator(
+    'json',
+    z.object({
+      participantIds: z.array(z.string()).min(1).max(200),
+      note: z.string().trim().max(2000).nullable().optional(),
+    }),
+  ),
+  (c) =>
+    c.json(
+      domain.createRequests(c.req.param('id'), c.req.valid('json'), actorOf(c.get('user'))),
+      201,
+    ),
+)
+
+api.post('/requests/:id/cancel', (c) => {
+  domain.cancelRequest(c.req.param('id'))
+  return c.json({ ok: true })
 })
 
 api.get(
-  '/flows/:id/events',
+  '/captures',
+  zValidator(
+    'query',
+    z.object({
+      projectId: z.string().optional(),
+      flowId: z.string().optional(),
+      status: CaptureStatus.optional(),
+    }),
+  ),
+  (c) => c.json({ captures: domain.listCaptures(c.req.valid('query')) }),
+)
+
+api.get('/captures/:id', (c) => {
+  const capture = domain.getCapture(c.req.param('id'))
+  return c.json({ capture, findings: domain.listFindings({ captureId: capture.id }) })
+})
+
+/** File a capture under another flow of the same project. */
+api.post('/captures/:id/move', zValidator('json', z.object({ flowId: z.string() })), (c) =>
+  c.json({ capture: domain.moveCapture(c.req.param('id'), c.req.valid('json').flowId) }),
+)
+
+api.get(
+  '/captures/:id/events',
   zValidator(
     'query',
     z.object({
@@ -214,7 +282,7 @@ api.get(
   ),
   (c) => {
     const q = c.req.valid('query')
-    const events = domain.getFlowEvents(c.req.param('id'), {
+    const events = domain.getCaptureEvents(c.req.param('id'), {
       afterSeq: q.after,
       limit: q.limit ?? 500,
       types: q.types?.split(',').filter(Boolean),
@@ -230,6 +298,7 @@ api.get(
     z.object({
       projectId: z.string().optional(),
       flowId: z.string().optional(),
+      captureId: z.string().optional(),
       kind: FindingKind.optional(),
     }),
   ),
@@ -239,15 +308,29 @@ api.get(
 api.get('/blobs/:id', (c) => {
   const blob = domain.getBlob(c.req.param('id'))
   const body = fs.readFileSync(blob.absPath)
-  return c.body(body, 200, {
+  const headers = {
     'content-type': blob.mime,
     'cache-control': 'private, max-age=31536000, immutable',
+    // Voice clips: browsers only let you jump around in audio when the server serves ranges.
+    'accept-ranges': 'bytes',
+  }
+  const range = /^bytes=(\d*)-(\d*)$/.exec(c.req.header('range') ?? '')
+  if (!range) return c.body(body, 200, headers)
+  const size = body.length
+  // "bytes=100-199", "bytes=100-" (to the end) or "bytes=-500" (the last 500 bytes).
+  const start = range[1] ? Number(range[1]) : Math.max(0, size - Number(range[2] || 0))
+  const end = range[1] && range[2] ? Math.min(Number(range[2]), size - 1) : size - 1
+  if (start > end || start >= size)
+    return c.body(null, 416, { ...headers, 'content-range': `bytes */${size}` })
+  return c.body(body.subarray(start, end + 1), 206, {
+    ...headers,
+    'content-range': `bytes ${start}-${end}/${size}`,
   })
 })
 
 /* ------------------------------ onboarding --------------------------- */
 
-/** State the setup wizard resumes from: the first project, its first participant, their latest flow. */
+/** State the setup wizard resumes from: the first project, its first participant, their latest capture. */
 api.get('/onboarding', (c) => c.json(domain.onboardingState(c.get('user').id)))
 
 /* ------------------------------ admin -------------------------------- */

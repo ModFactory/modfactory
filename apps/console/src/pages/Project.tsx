@@ -1,7 +1,17 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ExternalLink, Link2Off, Puzzle, Trash2, UserPlus, Users, Workflow } from 'lucide-react'
+import {
+  ExternalLink,
+  Link2Off,
+  ListVideo,
+  Plus,
+  Puzzle,
+  Trash2,
+  UserPlus,
+  Users,
+  Workflow,
+} from 'lucide-react'
 import { useState } from 'react'
-import { Link, useParams } from 'react-router'
+import { Link, useNavigate, useParams } from 'react-router'
 import {
   Button,
   Card,
@@ -15,7 +25,13 @@ import {
   Spinner,
   StatusPill,
 } from '../components/ui.tsx'
-import { api, type FlowSummary, type Participant, type Project } from '../lib/api.ts'
+import {
+  api,
+  type CaptureSummary,
+  type FlowSummary,
+  type Participant,
+  type Project,
+} from '../lib/api.ts'
 import { duration, timeAgo } from '../lib/format.ts'
 import { useSession } from '../lib/session.ts'
 
@@ -23,6 +39,7 @@ interface ProjectData {
   project: Project
   participants: Participant[]
   flows: FlowSummary[]
+  captures: CaptureSummary[]
 }
 
 export function ProjectPage() {
@@ -34,7 +51,7 @@ export function ProjectPage() {
 
   if (q.isPending) return <Spinner />
   if (q.error) return <ErrorText error={q.error} />
-  const { project, participants, flows } = q.data
+  const { project, participants, flows, captures } = q.data
 
   return (
     <>
@@ -54,59 +71,184 @@ export function ProjectPage() {
         }
       />
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_360px]">
-        <FlowsTable flows={flows} />
+        <div className="min-w-0 space-y-6">
+          <FlowsPanel projectId={project.id} flows={flows} />
+          <CapturesTable captures={captures} />
+        </div>
         <ParticipantsPanel projectId={project.id} participants={participants} />
       </div>
     </>
   )
 }
 
-function FlowsTable({ flows }: { flows: FlowSummary[] }) {
+/** The flow manager: the business tasks participants are asked to capture. */
+function FlowsPanel({ projectId, flows }: { projectId: string; flows: FlowSummary[] }) {
+  const qc = useQueryClient()
+  const navigate = useNavigate()
+  const [adding, setAdding] = useState(false)
+  const [name, setName] = useState('')
+  const [description, setDescription] = useState('')
+  const create = useMutation({
+    mutationFn: () =>
+      api.post<{ flow: { id: string } }>(`/projects/${projectId}/flows`, {
+        name,
+        description: description || null,
+      }),
+    onSuccess: ({ flow }) => {
+      void qc.invalidateQueries({ queryKey: ['project', projectId] })
+      navigate(`/flows/${flow.id}`)
+    },
+  })
+
   return (
-    <Card className="self-start">
-      <CardHeader title="Flows" />
+    <Card>
+      <CardHeader
+        title="Flows"
+        action={
+          !adding && (
+            <Button variant="outline" onClick={() => setAdding(true)}>
+              <Plus className="size-3.5" /> New flow
+            </Button>
+          )
+        }
+      />
+      {adding && (
+        <form
+          className="space-y-2 border-b border-line p-4"
+          onSubmit={(e) => {
+            e.preventDefault()
+            create.mutate()
+          }}
+        >
+          <Input
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="Add Customer"
+            aria-label="Flow name"
+            required
+            autoFocus
+          />
+          <Input
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+            placeholder="What to capture, e.g. a new customer who calls in (optional)"
+            aria-label="Description"
+          />
+          <div className="flex gap-2">
+            <Button type="submit" loading={create.isPending}>
+              Create flow
+            </Button>
+            <Button variant="ghost" onClick={() => setAdding(false)}>
+              Cancel
+            </Button>
+          </div>
+          <ErrorText error={create.error} />
+        </form>
+      )}
       {flows.length === 0 ? (
         <Empty icon={<Workflow className="size-6" />} title="No flows yet">
-          Link a participant's browser, then click <span className="text-fg">Start recording</span>{' '}
-          in ModCap. Flows show up here live.
+          A flow is a business task to capture, such as{' '}
+          <span className="text-fg">Add Customer</span>. Create one, then ask participants to
+          capture it. Participants can also pick or name a flow in ModCap when they start recording.
         </Empty>
       ) : (
-        <table className="w-full text-sm">
-          <thead className="text-left text-xs text-muted">
-            <tr className="border-b border-line">
-              <th className="px-4 py-2 font-medium">Flow</th>
-              <th className="px-4 py-2 font-medium">Participant</th>
-              <th className="px-4 py-2 font-medium">Started</th>
-              <th className="px-4 py-2 text-right font-medium">Events</th>
-              <th className="px-4 py-2 font-medium">Status</th>
-            </tr>
-          </thead>
-          <tbody>
-            {flows.map((f) => (
-              <tr key={f.id} className="border-b border-line/60 last:border-0 hover:bg-panel-2">
-                <td className="px-4 py-2.5">
-                  <Link to={`/flows/${f.id}`} className="font-medium hover:text-accent">
-                    {f.title ?? <span className="font-mono text-xs text-muted">{f.id}</span>}
-                  </Link>
-                  <div className="text-xs text-muted">{duration(f.startedAt, f.endedAt)}</div>
-                </td>
-                <td className="px-4 py-2.5">
-                  {f.participantName}
-                  {f.participantRole && (
-                    <div className="text-xs text-muted">{f.participantRole}</div>
+        <ul className="divide-y divide-line">
+          {flows.map((f) => (
+            <li key={f.id}>
+              <Link
+                to={`/flows/${f.id}`}
+                className="flex items-center gap-4 px-4 py-3 hover:bg-panel-2"
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="truncate font-medium">{f.name}</div>
+                  {f.description && (
+                    <div className="truncate text-xs text-muted">{f.description}</div>
                   )}
-                </td>
-                <td className="px-4 py-2.5 text-muted">{timeAgo(f.startedAt)}</td>
-                <td className="px-4 py-2.5 text-right font-mono text-xs">{f.eventCount}</td>
-                <td className="px-4 py-2.5">
-                  <StatusPill status={f.status} />
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+                </div>
+                <div className="shrink-0 text-right text-xs text-muted">
+                  <div>
+                    <span className="text-fg">{f.captureCount}</span> capture
+                    {f.captureCount === 1 ? '' : 's'}
+                    {f.unprocessedCount > 0 && ` · ${f.unprocessedCount} unprocessed`}
+                  </div>
+                  {f.openRequestCount > 0 ? (
+                    <div className="text-amber-700 dark:text-amber-300">
+                      {f.openRequestCount} request{f.openRequestCount === 1 ? '' : 's'} open
+                    </div>
+                  ) : (
+                    f.lastCapturedAt && <div>last {timeAgo(f.lastCapturedAt)}</div>
+                  )}
+                </div>
+              </Link>
+            </li>
+          ))}
+        </ul>
       )}
     </Card>
+  )
+}
+
+/** Every capture in the project, newest first. */
+function CapturesTable({ captures }: { captures: CaptureSummary[] }) {
+  return (
+    <Card>
+      <CardHeader title="Recent captures" />
+      {captures.length === 0 ? (
+        <Empty icon={<ListVideo className="size-6" />} title="No captures yet">
+          Link a participant's browser, then click <span className="text-fg">Start recording</span>{' '}
+          in ModCap. Captures show up here live.
+        </Empty>
+      ) : (
+        <CaptureTable captures={captures} />
+      )}
+    </Card>
+  )
+}
+
+/** A table of captures. The flow page leaves out the flow column. */
+export function CaptureTable({
+  captures,
+  showFlow = true,
+}: {
+  captures: CaptureSummary[]
+  showFlow?: boolean
+}) {
+  return (
+    <table className="w-full text-sm">
+      <thead className="text-left text-xs text-muted">
+        <tr className="border-b border-line">
+          <th className="px-4 py-2 font-medium">{showFlow ? 'Flow' : 'Capture'}</th>
+          <th className="px-4 py-2 font-medium">Participant</th>
+          <th className="px-4 py-2 font-medium">Started</th>
+          <th className="px-4 py-2 text-right font-medium">Events</th>
+          <th className="px-4 py-2 font-medium">Status</th>
+        </tr>
+      </thead>
+      <tbody>
+        {captures.map((c) => (
+          <tr key={c.id} className="border-b border-line/60 last:border-0 hover:bg-panel-2">
+            <td className="px-4 py-2.5">
+              <Link to={`/captures/${c.id}`} className="font-medium hover:text-accent">
+                {showFlow ? c.flowName : (c.title ?? c.flowName)}
+              </Link>
+              <div className="text-xs text-muted">
+                {showFlow && c.title ? `${c.title} · ` : ''}
+                {duration(c.startedAt, c.endedAt)}
+              </div>
+            </td>
+            <td className="px-4 py-2.5">
+              {c.participantName}
+              {c.participantRole && <div className="text-xs text-muted">{c.participantRole}</div>}
+            </td>
+            <td className="px-4 py-2.5 text-muted">{timeAgo(c.startedAt)}</td>
+            <td className="px-4 py-2.5 text-right font-mono text-xs">{c.eventCount}</td>
+            <td className="px-4 py-2.5">
+              <StatusPill status={c.status} />
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
   )
 }
 
@@ -227,7 +369,10 @@ function ParticipantRow({
           {p.role && <div className="truncate text-xs text-muted">{p.role}</div>}
         </div>
         {p.linkedAt ? (
-          <Pill className="bg-emerald-500/10 text-emerald-300" dot="bg-emerald-400">
+          <Pill
+            className="bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+            dot="bg-emerald-400"
+          >
             Connected
           </Pill>
         ) : (
@@ -261,7 +406,7 @@ function ParticipantRow({
         <Button
           variant="danger"
           title="Delete participant"
-          onClick={() => confirm(`Delete ${p.name} and all their flows?`) && remove.mutate()}
+          onClick={() => confirm(`Delete ${p.name} and all their captures?`) && remove.mutate()}
           loading={remove.isPending}
         >
           <Trash2 className="size-3.5" />

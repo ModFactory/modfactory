@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg id="Layer_2" data-name="Layer 2" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 96 96">
+  <defs>
+    <style>
+      .cls-1 {
+        fill: none;
+      }
+
+      .cls-2 {
+        fill: #d7eff8;
+      }
+
+      .cls-3 {
+        clip-path: url(#clippath);
+      }
+    </style>
+    <clipPath id="clippath">
+      <rect class="cls-1" width="96" height="96" rx="18.2" ry="18.2"/>
+    </clipPath>
+  </defs>
+  <g id="Layer_1-2" data-name="Layer 1">
+    <rect width="96" height="96"/>
+    <g class="cls-3">
+      <g>
+        <rect class="cls-2" x="-19.08" y="28.2" width="39.65" height="39.28"/>
+        <rect class="cls-2" x="28.03" y="28.14" width="39.59" height="39.59" rx="5.08" ry="5.08" transform="translate(-19.89 47.86) rotate(-45)"/>
+        <ellipse class="cls-2" cx="96.36" cy="47.84" rx="21.24" ry="21.06"/>
+      </g>
+    </g>
+  </g>
+</svg>

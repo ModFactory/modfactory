@@ -3,12 +3,13 @@ import { realpathSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
 /**
- * Records a demo session on a ModFactory server, the way ModCap would: a club admin moves a
+ * Records a demo capture on a ModFactory server, the way ModCap would: a club admin moves a
  * player to another team in a legacy app, waits on slow calls, exports to Excel to find the
  * player, and loses their place when Save reloads the page. Use it to try processing and
- * diagrams without recording a real session.
+ * diagrams without recording a real session. It's filed under the flow "Move a player to
+ * another team" (made if the project doesn't have it), or the flow named with --flow.
  *
- *   node scripts/demo-session.mjs --code 482913 [--server http://localhost:6633]
+ *   node scripts/demo-session.mjs --code 482913 [--flow "Move a player"] [--server http://localhost:6633]
  *
  * The code is a participant's 6-digit code from the console (project → Add participant).
  * Linking takes over that participant's ModCap link, so add a participant just for demos.
@@ -194,7 +195,9 @@ async function main() {
   const server = (arg('server') ?? 'http://localhost:6633').replace(/\/$/, '')
   const code = arg('code')
   if (!code) {
-    console.error('Usage: node scripts/demo-session.mjs --code <participant code> [--server URL]')
+    console.error(
+      'Usage: node scripts/demo-session.mjs --code <participant code> [--flow NAME] [--server URL]',
+    )
     process.exit(1)
   }
   const post = async (path, body, token) => {
@@ -214,13 +217,21 @@ async function main() {
     code,
     modcapVersion: 'demo',
   })
-  // Backdate the start so the flow's duration matches its timeline (about 40 s).
+  // Backdate the start so the capture's duration matches its timeline (about 40 s).
   const startedAt = new Date(Date.now() - 40_000).toISOString()
-  const { flowId } = await post('/api/ext/flows', { startUrl: `${base}/today`, startedAt }, token)
-  await post(`/api/ext/flows/${flowId}/events`, { fromSeq: 0, events: DEMO_EVENTS }, token)
-  await post(`/api/ext/flows/${flowId}/stop`, { totalEvents: DEMO_EVENTS.length }, token)
+  const { captureId, flow } = await post(
+    '/api/ext/captures',
+    {
+      flowName: arg('flow') ?? 'Move a player to another team',
+      startUrl: `${base}/today`,
+      startedAt,
+    },
+    token,
+  )
+  await post(`/api/ext/captures/${captureId}/events`, { fromSeq: 0, events: DEMO_EVENTS }, token)
+  await post(`/api/ext/captures/${captureId}/stop`, { totalEvents: DEMO_EVENTS.length }, token)
   console.log(
-    `Recorded demo flow ${flowId} (${DEMO_EVENTS.length} events) for ${participant.name} in ${project.name}.\nOpen ${server}/flows/${flowId}, then ask your AI: "process flow ${flowId}".`,
+    `Recorded demo capture ${captureId} of "${flow.name}" (${DEMO_EVENTS.length} events) for ${participant.name} in ${project.name}.\nOpen ${server}/captures/${captureId}, then ask your AI: "process capture ${captureId}".`,
   )
 }
 

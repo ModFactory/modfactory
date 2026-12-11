@@ -8,7 +8,7 @@ You've been handed a legacy app to modernize. The code is a mess: half of it is 
 
 ModFactory captures how the app is really used, straight from the people who use it. A business user walks through their work and talks out loud. ModFactory records every screen, click, API call and payload, lined up with what they said. That capture becomes structured, queryable context for the AI you already use, through a built-in MCP server. You never hand over an API key. Your own Claude, GPT or Copilot does the analysis, and the results flow back into one shared dashboard.
 
-You can go from `git clone` to an analyzed flow in about seven minutes. Here's how.
+You can go from `git clone` to an analyzed capture in about seven minutes. Here's how.
 
 ## Step 1: Clone and start it
 
@@ -60,7 +60,9 @@ Open question: which default port ModFactory ships with.
 
 ## Step 7: Capture a flow
 
-Go to `https://legacy95.modfactory.dev` and click **Start flow** in the extension. The browser asks for microphone access; allow it. Then try a task, such as creating a new customer invoice, and talk while you work:
+A **flow** is a business task, such as *Create invoice*. A **capture** is one person's recording of it, so the same flow can be captured by several people.
+
+Go to `https://legacy95.modfactory.dev`, click the extension, name the task you're about to do (*Create invoice*) and click **Start recording**. The browser asks for microphone access; allow it. Then do the task, and talk while you work:
 
 > "OK, to make an invoice I have to dig through three folders in this tree view... I always forget which one... and I can't drag the line items, so I retype them."
 
@@ -71,13 +73,13 @@ While you work, the extension records:
 - Screenshots at each step
 - Every backend call the browser makes, with its request, response and timing
 
-It lines all of that up on one timeline, so each complaint is tied to the screen, the click and the API call it's about. Click **Stop flow** when you're done. The extension sends the capture to the ModFactory server through its MCP interface.
+It lines all of that up on one timeline, so each complaint is tied to the screen, the click and the API call it's about. Click **Stop recording** when you're done. The extension sends the capture to the ModFactory server.
 
 ## Step 8: Watch it appear in the console
 
-Keep the admin console open in another tab. The flow shows up in real time: the participant, the project, a step-by-step timeline of screenshots, the transcript, and each API call, which you can expand to see what was sent and what came back.
+Keep the admin console open in another tab. The capture shows up in real time, under its flow: the participant, the project, a step-by-step timeline of screenshots, the transcript, and each API call, which you can expand to see what was sent and what came back.
 
-The flow is marked **Unprocessed**. Nothing has been analyzed yet, because ModFactory has no AI of its own. That's the next step, and it's done by your AI.
+The capture is marked **Unprocessed**. Nothing has been analyzed yet, because ModFactory has no AI of its own. That's the next step, and it's done by your AI.
 
 ## Step 9: Connect your AI to the ModFactory MCP server
 
@@ -91,29 +93,31 @@ In your AI client, type:
 
 > show flows
 
-Your AI calls the MCP server and lists the flows in the project. The one you just captured is at the top, marked unprocessed.
+Your AI calls the MCP server and lists the flows in the project, with how many captures each has and how many are unprocessed. *Create invoice* has your one capture, unprocessed.
 
-## Step 11: Process the flow
+## Step 11: Process the capture
 
 Pick the flow. The exchange goes like this:
 
 > **You:** Tell me about the invoice flow.
 >
-> **AI:** This flow hasn't been processed yet. Would you like me to process it now?
+> **AI:** It has one capture, and it hasn't been processed yet. Would you like me to process it now?
 >
 > **You:** Yes.
 
 Your AI then asks the MCP server what processing means. The server sends back the raw capture and ModFactory's instructions for analyzing it: what to pull out (steps, use cases, business rules, pain points, improvement ideas, slow API calls) and which tools to save each piece with.
 
-Your AI does the analysis with your model and your tokens. It writes each result back through specific MCP tools, such as *add use case* and *add pain point*. The server checks every call against that tool's input schema, assigns the IDs and links the pieces together, so every processed flow has the same structure no matter which model did the work.
+Your AI does the analysis with your model and your tokens. It writes each result back through specific MCP tools, such as *add use case* and *add pain point*. The server checks every call against that tool's input schema, assigns the IDs and links the pieces together, so every processed capture has the same structure no matter which model did the work.
 
-When it's done, the flow is marked **Processed**, with a record of who did it, for example:
+When it's done, the capture is marked **Processed**, with a record of who did it, for example:
 
 > Processed 2026-12-04 14:12 by Claude Opus 5.5, run by Chris Mellor
 
-The console updates at the same time: the flow now shows its use cases, pain points and suggestions next to the timeline.
+The console updates at the same time: the capture now shows its use cases, pain points and suggestions next to the timeline.
 
-## Step 12: Explore the flow and build from it
+## Step 12: Ask more people, explore the flow and build from it
+
+One person's way of doing a task is a start. To hear from more, open the flow in the console, pick participants and click **Ask to capture**, with a note if you like. Each one's extension shows a red number on its icon and a window with your request, and their capture lands under the same flow. Ask your AI to *process the invoice flow* and it works through each new capture in turn.
 
 Once the flow is processed, the rest of the MCP tools open up, and you just talk to your AI about it:
 
@@ -134,8 +138,8 @@ ModFactory is a hub, and your developers' AIs are the spokes. The server stores 
 &#91;embedded content: ModFactory hub and spoke · captures in, AI processing out\]
 
 - **No API keys, ever.** Your AI connects in to ModFactory, so IT never has to approve pasting a key into a new tool.
-- **The work is shared.** Any developer's AI can process any unprocessed flow, and the console shows which flows are done and which are waiting.
-- **The results are consistent.** Structured MCP tool calls give every processed flow the same shape, whether Claude, GPT or Copilot did the work.
+- **The work is shared.** Any developer's AI can process any unprocessed capture, and the console shows which are done and which are waiting.
+- **The results are consistent.** Structured MCP tool calls give every processed capture the same shape, whether Claude, GPT or Copilot did the work.
 - **Every result is traceable.** Each one records the model, the developer and the time.
 - **It scales up without a rebuild.** The same app you ran on localhost can be deployed on a shared server for the whole team.
 

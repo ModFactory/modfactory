@@ -19,6 +19,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 export interface ModcapPresence {
   detected: boolean
   version: string | null
+  /** ModCap is linked to a server (this one or another): connecting replaces that link. */
+  linked?: boolean
   /** Undefined: this ModCap predates voice capture. */
   mic?: MicStatus
   micLabel?: string | null
@@ -52,11 +54,15 @@ export function useModcap(config: ConnectConfig) {
     const onMessage = (e: MessageEvent<PageMessage>) => {
       if (e.source !== window || e.data?.source !== 'modcap') return
       if (e.data.type === PAGE_MSG.hello) {
-        const { version, mic, micLabel } = e.data
+        const { version, linked, mic, micLabel } = e.data
         setPresence((p) =>
-          p.detected && p.version === version && p.mic === mic && p.micLabel === micLabel
+          p.detected &&
+          p.version === version &&
+          p.linked === linked &&
+          p.mic === mic &&
+          p.micLabel === micLabel
             ? p
-            : { detected: true, version, mic, micLabel },
+            : { detected: true, version, linked, mic, micLabel },
         )
       }
       if (e.data.type === PAGE_MSG.connectResult) {

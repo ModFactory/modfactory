@@ -15,6 +15,13 @@
       "when": 1796479714738,
       "tag": "0001_ai_client",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1796931248205,
+      "tag": "0002_flows_captures_requests",
+      "breakpoints": true
     }
   ]
 }

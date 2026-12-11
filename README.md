@@ -50,6 +50,14 @@ npm start
 
 Your browser opens <http://localhost:6633>. If it doesn't, open it yourself. The first start downloads the speech model (about 80 MB), once.
 
+`npm start` asks before it starts only if there's a choice to make:
+
+- **Port 6633 is taken by another program**: use the next free port, or quit so you can free it.
+- **Another ModFactory is already running there**: open that one, or start this install separately, on its own port with its own data.
+- **`~/.modfactory` already holds another install's data**: keep separate data for this install, or share it.
+
+It saves your answers to `.env` in the repo folder, so it doesn't ask again. To run a second copy of ModFactory for testing, clone it into another folder and run `npm start` there: choose **separately** and it gets its own port, data and setup.
+
 > During `npm install`, npm may list install scripts it skipped for `onnxruntime-node` and `protobufjs`. That's on purpose: they only fetch optional GPU files.
 
 ### 3. Follow the setup wizard
@@ -66,13 +74,15 @@ The wizard takes about five minutes and walks you through everything, one step a
 | **6. Verify**      | Checks the ModCap version. Pin it: puzzle piece in the toolbar, then the pin next to ModCap.                                                                        |
 | **7. Connect**     | One click links ModCap to this server. ModCap asks you to confirm in its own window.                                                                                |
 | **8. Microphone**  | Allow the mic (choose **Allow while visiting the site**, not "Allow this time"), pick your microphone and test it.                                                  |
-| **9. Record**      | Record your first flow (see below).                                                                                                                                 |
-| **10. Process**    | Go back to your AI and ask it to _"Process my latest ModFactory flow"_. Watch the findings arrive live.                                                             |
+| **9. Record**      | Record your first capture (see below).                                                                                                                              |
+| **10. Process**    | Go back to your AI and ask it to _"Process my latest ModFactory capture"_. Watch the findings arrive live.                                                          |
 
-### 4. Record a flow
+### 4. Record a capture
+
+A **flow** is a business task, such as _Add Customer_. A **capture** is one person's recording of it, so a flow can have many captures from different people.
 
 1. Open the app you want to show, and go to where your task starts.
-2. Click the **ModCap** icon in Chrome's toolbar, then **Start recording**.
+2. Click the **ModCap** icon in Chrome's toolbar, choose the flow (or name a new one), then **Start recording**.
 3. Do the task the way you normally would, and **talk out loud** the whole time:
    - what you're doing at each step, and why
    - what you like about the system
@@ -82,16 +92,18 @@ The wizard takes about five minutes and walks you through everything, one step a
 
 The red bar shows **🎙 Hearing you** while your voice is coming through. If it says your voice isn't being recorded, click **Fix**.
 
+To ask other people to capture a flow, open the project in the console, create the flow, and click **Ask to capture** with the participants picked. Their ModCap shows a red number on its toolbar icon and opens a window with your request. You see each request's status on the flow's page.
+
 ### 5. Put your AI to work
 
 In your AI, try:
 
-- _"Process my latest ModFactory flow"_: steps, use cases, business rules, pain points and improvement ideas, each linked to the moments in the recording
+- _"Process my latest ModFactory capture"_: steps, use cases, business rules, pain points and improvement ideas, each linked to the moments in the recording
 - _"What were the biggest pain points?"_
 - _"Which API calls were slow?"_
 - _"Write a spec for a modern version of this screen"_
 
-Results show up on the flow's page in the console, credited to you and your model.
+Results show up on the capture's page in the console, credited to you and your model. Ask _"Process the Add Customer flow"_ to have it process each of a flow's unprocessed captures in turn.
 
 ## Everyday use
 
@@ -104,11 +116,11 @@ Results show up on the flow's page in the console, credited to you and your mode
 | Reconnect your AI            | Console → **Connect your AI**, or **Setup guide** in the sidebar                                                                                                                                        |
 | Start over                   | Console → **Settings → Danger zone → Reset ModFactory**. Then remove ModCap from Chrome.                                                                                                                |
 
-Your data lives in `~/.modfactory`: the database, screenshots, voice clips and the speech model.
+Your data lives in `~/.modfactory`: the database, screenshots, voice clips and the speech model. An install you started separately keeps its data in `.modfactory` inside its own folder, so deleting that folder deletes its data.
 
 ## Troubleshooting
 
-**"MCP server modfactory already exists"**: run `claude mcp remove modfactory`, then paste the setup command again. The command the wizard gives you now does this for you.
+**"MCP server modfactory already exists"**: run `claude mcp remove modfactory`, then paste the setup command again. The command the wizard gives you now does this for you. An install on another port is named after its port (`modfactory-6634`), so two installs don't replace each other's entry in your AI.
 
 **ModCap isn't detected by the wizard**: make sure it's turned on in `chrome://extensions`, then reload the wizard page.
 
@@ -116,44 +128,46 @@ Your data lives in `~/.modfactory`: the database, screenshots, voice clips and t
 
 **`Segmentation fault` or `EBADENGINE` warnings**: the terminal is on an older Node. Run `nvm install`, then `rm -rf node_modules && npm install && npm start`.
 
-**Port 6633 is taken**: `MODFACTORY_PORT=6640 npm start`. Avoid 6665 to 6669 and 6697: Chrome refuses to connect to them.
+**Port 6633 is taken**: `npm start` offers the next free port and remembers it in `.env`. To pick one yourself, set `MODFACTORY_PORT` in `.env`. Avoid 6665 to 6669 and 6697: Chrome refuses to connect to them.
+
+**ModCap records into the wrong ModFactory**: ModCap connects to one ModFactory at a time. Open the console of the one you want and connect ModCap again from the participant's page.
 
 **Transcription is slow or inaccurate**: try `MODFACTORY_WHISPER_MODEL=onnx-community/whisper-small.en` for accuracy, or `onnx-community/whisper-base` for languages other than English.
 
 ## Configuration
 
-Everything is optional. Set these as environment variables when you run `npm start` (see [.env.example](.env.example)).
+Everything is optional. Put them in `.env` in the repo folder (see [.env.example](.env.example)), or set them as environment variables, which win over `.env`. `npm start` writes `MODFACTORY_PORT` and `MODFACTORY_DATA_DIR` there when you answer its questions.
 
-| Variable                   | Default                          | What it does                                               |
-| -------------------------- | -------------------------------- | ---------------------------------------------------------- |
-| `MODFACTORY_PORT`          | `6633`                           | Port to listen on                                          |
-| `MODFACTORY_HOST`          | `127.0.0.1`                      | Use `0.0.0.0` to let other machines reach a shared server  |
-| `MODFACTORY_PUBLIC_URL`    | `http://localhost:<port>`        | The address participants' browsers and AI clients use      |
-| `MODFACTORY_DATA_DIR`      | `~/.modfactory`                  | Where data is stored                                       |
-| `MODFACTORY_OPEN`          | `1`                              | `0` stops `npm start` from opening the browser             |
-| `MODFACTORY_TRANSCRIBE`    | `1`                              | `0` turns off speech-to-text. Voice clips are still saved. |
-| `MODFACTORY_WHISPER_MODEL` | `onnx-community/whisper-base.en` | The local speech model                                     |
+| Variable                   | Default                          | What it does                                                   |
+| -------------------------- | -------------------------------- | -------------------------------------------------------------- |
+| `MODFACTORY_PORT`          | `6633`                           | Port to listen on                                              |
+| `MODFACTORY_HOST`          | `127.0.0.1`                      | Use `0.0.0.0` to let other machines reach a shared server      |
+| `MODFACTORY_PUBLIC_URL`    | `http://localhost:<port>`        | The address participants' browsers and AI clients use          |
+| `MODFACTORY_DATA_DIR`      | `~/.modfactory`                  | Where data is stored. Relative paths start at the repo folder. |
+| `MODFACTORY_OPEN`          | `1`                              | `0` stops `npm start` from opening the browser                 |
+| `MODFACTORY_TRANSCRIBE`    | `1`                              | `0` turns off speech-to-text. Voice clips are still saved.     |
+| `MODFACTORY_WHISPER_MODEL` | `onnx-community/whisper-base.en` | The local speech model                                         |
 
 ## What's in the box
 
 |                                        |                                                                                                               |
 | -------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
 | [`apps/server`](apps/server)           | The ModFactory server: REST API, MCP server at `/mcp`, local transcription, live updates. SQLite, zero setup. |
-| [`apps/console`](apps/console)         | The admin console and setup wizard: projects, participants, flows, findings, settings.                        |
+| [`apps/console`](apps/console)         | The admin console and setup wizard: projects, participants, flows, captures, findings, settings.              |
 | [`apps/modcap`](apps/modcap)           | **ModCap**, the Chrome extension that records.                                                                |
 | [`packages/shared`](packages/shared)   | Schemas and protocol shared by everything above.                                                              |
 | [`packages/modspec`](packages/modspec) | **ModSpec**, reserved for future spec tooling.                                                                |
 
 ## Development
 
-| Command                | What it does                                                                     |
-| ---------------------- | -------------------------------------------------------------------------------- |
-| `npm run dev`          | Server on :6633 (watch), console on :5173 (Vite), and ModCap (WXT, opens Chrome) |
-| `npm run dev:app`      | Server and console only                                                          |
-| `npm run build:modcap` | Build the extension into `apps/modcap/.output/chrome-mv3` (load unpacked)        |
-| `npm test`             | Tests (Vitest)                                                                   |
-| `npm run lint`         | Lint and format check (Biome)                                                    |
-| `npm run typecheck`    | TypeScript                                                                       |
+| Command                | What it does                                                                                           |
+| ---------------------- | ------------------------------------------------------------------------------------------------------ |
+| `npm run dev`          | Server on :6633 or the port in `.env` (watch), console on :5173 (Vite), and ModCap (WXT, opens Chrome) |
+| `npm run dev:app`      | Server and console only                                                                                |
+| `npm run build:modcap` | Build the extension into `apps/modcap/dist/chrome-mv3` (load unpacked)                                 |
+| `npm test`             | Tests (Vitest)                                                                                         |
+| `npm run lint`         | Lint and format check (Biome)                                                                          |
+| `npm run typecheck`    | TypeScript                                                                                             |
 
 Database changes: edit `apps/server/src/db/schema.ts`, then `npm run db:generate -w @modfactory/server`. Migrations run on startup. See [CLAUDE.md](CLAUDE.md) for conventions and [docs/architecture.md](docs/architecture.md) for how it fits together.
 

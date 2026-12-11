@@ -1,12 +1,12 @@
-# Diagrams for a ModFactory flow
+# Diagrams for a ModFactory capture
 
-Make three Mermaid diagrams of this session and save each one with `save_diagram`:
+Make three Mermaid diagrams of this capture and save each one with `save_diagram`:
 
 1. **User journey** (`user_journey`): the steps the participant took, scored by how they felt.
-2. **Friction flowchart** (`friction_flowchart`): the flow of the session, with pain points, slow steps, things they like and workarounds marked.
+2. **Friction flowchart** (`friction_flowchart`): the path the participant took through the task, with pain points, slow steps, things they like and workarounds marked.
 3. **API sequence** (`api_sequence`): what the participant did and the backend calls each action triggered, with slow calls flagged.
 
-People paste these into GitHub, Jira, Confluence and Notion, in light and dark mode. Each one must make sense on its own to someone who never saw the session.
+People paste these into GitHub, Jira, Confluence and Notion, in light and dark mode. Each one must make sense on its own to someone who never saw the recording.
 
 ## Rules for all three
 
@@ -50,7 +50,7 @@ journey
 ```
 
 - Use one `section` per screen or phase.
-- The actor is the participant's role (from the flow's participant), never their name.
+- The actor is the participant's role (from the capture's participant), never their name.
 - Score how they felt, based on what they said and did:
   - **5:** they said they liked it, or it was clearly effortless.
   - **4:** smooth.
@@ -77,7 +77,7 @@ flowchart TD
   classDef workaround fill:#e8e2ff,stroke:#6a4ce0,color:#2a1a6e,stroke-dasharray:5 3
 ```
 
-- `flowchart TD` (or `LR` for long, linear sessions). Nodes are steps, screens and decisions. Edges are the order they happened in.
+- `flowchart TD` (or `LR` for long, linear captures). Nodes are steps, screens and decisions. Edges are the order they happened in.
 - Copy the four `classDef` lines exactly. Use only the classes that apply:
   - `pain`: they struggled, complained, hit an error, or retyped.
   - `slow`: they waited. Put the timing in the label.

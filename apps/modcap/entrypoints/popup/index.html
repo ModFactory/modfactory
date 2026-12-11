@@ -32,23 +32,30 @@
           <div class="small" id="project" style="margin-top: 6px"></div>
           <div class="muted small" id="server-label"></div>
         </div>
-        <div id="flow-stats" hidden>
+        <div id="capture-stats" hidden>
           <div class="timer" id="timer">00:00</div>
+          <div class="small" style="text-align: center; font-weight: 600" id="capture-flow"></div>
           <div class="muted small" style="text-align: center" id="events"></div>
         </div>
-        <div id="last-flow" class="card done" hidden>
+        <div id="last-capture" class="card done" hidden>
           <div class="row">
             <strong>Recording saved</strong>
             <span class="muted small" id="last-count"></span>
           </div>
-          <p class="muted small" style="margin: 4px 0 0">Thank you! It's saved on the ModFactory server.</p>
-          <button id="view-flow" type="button">View in ModFactory</button>
+          <p class="muted small" style="margin: 4px 0 0" id="last-text">Thank you! It's saved on the ModFactory server.</p>
+          <button id="view-capture" type="button">View in ModFactory</button>
+        </div>
+        <div id="requests-box" hidden>
+          <div class="section-title" id="requests-title">Asked to capture</div>
+          <p class="muted small" style="margin: 4px 0 0">Go to where the task starts in your app, then click <strong>Start recording</strong>. Talk out loud as you go.</p>
+          <div id="requests"></div>
+          <div class="section-title" style="margin-top: 18px">Or record something else</div>
         </div>
         <div id="how-to" class="card" style="margin-top: 14px">
           <strong>How to record</strong>
           <ol class="guide">
             <li><span>Open the app you want to show us, and go to where your task starts.</span></li>
-            <li><span>Click <strong>Start recording</strong> below.</span></li>
+            <li><span>Choose the flow (the task you'll do) below, then click <strong>Start recording</strong>.</span></li>
             <li>
               <span>Do your task the way you normally would, and <strong>talk out loud</strong> as you go. Tell us:</span>
             </li>
@@ -79,8 +86,13 @@
           <button id="mic-setup" type="button" class="link">Change</button>
         </div>
         <p class="warn" id="mic-warn" hidden></p>
-        <button id="flow-btn" type="button">Start recording</button>
-        <p class="error" id="flow-error" hidden></p>
+        <div id="picker" hidden>
+          <label for="flow-select" id="flow-label">Which flow are you recording?</label>
+          <select id="flow-select"></select>
+          <input id="flow-name" maxlength="200" autocomplete="off" placeholder="Name the task, e.g. Add customer" style="margin-top: 6px" hidden />
+        </div>
+        <button id="capture-btn" type="button">Start recording</button>
+        <p class="error" id="capture-error" hidden></p>
         <div class="footer"><button id="unlink" type="button" class="link">Unlink this browser</button></div>
       </section>
     </main>

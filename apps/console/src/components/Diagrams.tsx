@@ -1,10 +1,9 @@
 import { DIAGRAM_TYPES, type DiagramElement, type DiagramType } from '@modfactory/shared'
-import { Download, Moon, RefreshCw, Sun, Workflow } from 'lucide-react'
+import { Download, RefreshCw, Workflow } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Finding } from '../lib/api.ts'
 import { dateTime } from '../lib/format.ts'
 import {
-  currentTheme,
   DIAGRAM_BG,
   type DiagramTheme,
   download,
@@ -12,10 +11,12 @@ import {
   standaloneSvg,
   svgToPng,
 } from '../lib/mermaid.ts'
-import { jumpToEvents } from '../lib/timeline.ts'
+import { useAppTheme } from '../lib/theme.ts'
+import { useCaptureNav } from '../lib/timeline.ts'
+import { EventChips } from './Findings.tsx'
 import { Button, Card, CodeBlock, CopyButton, cx, Empty } from './ui.tsx'
 
-interface Diagram {
+export interface Diagram {
   id: string
   type: DiagramType
   version: number
@@ -27,7 +28,7 @@ interface Diagram {
   createdAt: string
 }
 
-const TYPES = Object.keys(DIAGRAM_TYPES) as DiagramType[]
+export const TYPES = Object.keys(DIAGRAM_TYPES) as DiagramType[]
 
 function toDiagram(f: Finding): Diagram {
   const d = f.data as {
@@ -49,8 +50,17 @@ function toDiagram(f: Finding): Diagram {
   }
 }
 
-/** The flow's three diagrams, each with its versions. Saved by a developer's AI over MCP. */
-export function Diagrams({ flowId, findings }: { flowId: string; findings: Finding[] }) {
+/** The newest version of each of the capture's diagrams. */
+export function latestDiagrams(findings: Finding[]): Diagram[] {
+  const all = findings.filter((f) => f.kind === 'diagram').map(toDiagram)
+  return TYPES.flatMap((t) => {
+    const [newest] = all.filter((d) => d.type === t).sort((a, b) => b.version - a.version)
+    return newest ? [newest] : []
+  })
+}
+
+/** The capture's three diagrams, each with its versions. Saved by a developer's AI over MCP. */
+export function Diagrams({ captureId, findings }: { captureId: string; findings: Finding[] }) {
   const byType = useMemo(() => {
     const all = findings.filter((f) => f.kind === 'diagram').map(toDiagram)
     return Object.fromEntries(
@@ -60,7 +70,8 @@ export function Diagrams({ flowId, findings }: { flowId: string; findings: Findi
   const [tab, setTab] = useState<DiagramType>(
     () => TYPES.find((t) => byType[t].length) ?? 'user_journey',
   )
-  const [theme, setTheme] = useState<DiagramTheme>(currentTheme)
+  // Diagrams render (and download) in the app's theme.
+  const theme = useAppTheme()
   const versions = byType[tab]
   const none = TYPES.every((t) => byType[t].length === 0)
 
@@ -90,30 +101,13 @@ export function Diagrams({ flowId, findings }: { flowId: string; findings: Findi
             </button>
           ))}
         </div>
-        <div className="ml-auto flex rounded-lg border border-line p-0.5">
-          {(['light', 'dark'] as const).map((t) => (
-            <button
-              key={t}
-              onClick={() => setTheme(t)}
-              aria-pressed={theme === t}
-              title={`Preview and download for ${t} pages`}
-              className={cx(
-                'flex items-center gap-1 rounded-md px-2 py-0.5 text-xs capitalize',
-                theme === t ? 'bg-panel-2 text-fg' : 'text-muted hover:text-fg',
-              )}
-            >
-              {t === 'light' ? <Sun className="size-3" /> : <Moon className="size-3" />}
-              {t}
-            </button>
-          ))}
-        </div>
       </div>
       {none ? (
         <Empty icon={<Workflow className="size-6" />} title="No diagrams yet">
           <p className="mb-3">
             Your AI draws a user journey, a friction flowchart and an API sequence diagram. Ask it:
           </p>
-          <CodeBlock code={`Make the diagrams for ModFactory flow ${flowId}`} wrap />
+          <CodeBlock code={`Make the diagrams for ModFactory capture ${captureId}`} wrap />
         </Empty>
       ) : versions.length === 0 ? (
         <Empty
@@ -122,23 +116,23 @@ export function Diagrams({ flowId, findings }: { flowId: string; findings: Findi
         >
           <p className="mb-3">Ask your AI:</p>
           <CodeBlock
-            code={`Make the ${DIAGRAM_TYPES[tab].label.toLowerCase()} diagram for ModFactory flow ${flowId}`}
+            code={`Make the ${DIAGRAM_TYPES[tab].label.toLowerCase()} diagram for ModFactory capture ${captureId}`}
             wrap
           />
         </Empty>
       ) : (
-        <DiagramView key={tab} flowId={flowId} versions={versions} theme={theme} />
+        <DiagramView key={tab} captureId={captureId} versions={versions} theme={theme} />
       )}
     </Card>
   )
 }
 
 function DiagramView({
-  flowId,
+  captureId,
   versions,
   theme,
 }: {
-  flowId: string
+  captureId: string
   versions: Diagram[]
   theme: DiagramTheme
 }) {
@@ -147,57 +141,14 @@ function DiagramView({
   const d = versions.find((v) => v.id === picked) ?? (versions[0] as Diagram)
   const latest = d.id === versions[0]?.id
   const [svg, setSvg] = useState<string | null>(null)
-  const [error, setError] = useState<string | null>(null)
   const [selected, setSelected] = useState<string | null>(null)
   const [labels, setLabels] = useState<Map<string, string>>(new Map())
   const [regenerate, setRegenerate] = useState(false)
-  const box = useRef<HTMLDivElement>(null)
+  const { showEvents } = useCaptureNav()
   const label = DIAGRAM_TYPES[d.type].label
   const linked = useMemo(() => new Map(d.elements.map((e) => [e.ref.trim(), e.eventRefs])), [d])
-  const selectedRef = useRef(selected)
-  selectedRef.current = selected
 
-  useEffect(() => {
-    let live = true
-    setError(null)
-    renderMermaid(d.mermaid, theme).then(
-      (out) => live && setSvg(out),
-      (err: unknown) => {
-        if (!live) return
-        setSvg(null)
-        setError(err instanceof Error ? err.message : String(err))
-      },
-    )
-    return () => {
-      live = false
-    }
-  }, [d.mermaid, theme])
-
-  // Put the SVG in, then mark each element that links to events so it can be clicked.
-  useEffect(() => {
-    const el = box.current
-    if (!el) return
-    el.innerHTML = svg ?? ''
-    const found = findElements(el, d.type, linked)
-    setLabels(new Map(found.map(([node, ref]) => [ref, node.textContent?.trim() || ref])))
-    for (const [node, ref] of found) {
-      node.dataset.mfRef = ref
-      node.classList.add('mf-linked')
-      const title = document.createElementNS('http://www.w3.org/2000/svg', 'title')
-      title.textContent = `Events ${linked
-        .get(ref)
-        ?.map((s) => `#${s}`)
-        .join(' ')}. Click to select.`
-      node.prepend(title)
-    }
-    markSelected(el, selectedRef.current)
-  }, [svg, d.type, linked])
-
-  useEffect(() => {
-    if (box.current) markSelected(box.current, selected)
-  }, [selected])
-
-  const filename = `${flowId}-${d.type.replace('_', '-')}-v${d.version}-${theme}`
+  const filename = `${captureId}-${d.type.replace('_', '-')}-v${d.version}-${theme}`
   const exportImage = async (format: 'svg' | 'png') => {
     if (!svg) return
     const out = standaloneSvg(svg, theme)
@@ -227,7 +178,9 @@ function DiagramView({
           ))}
         </select>
         {d.model && <span className="text-xs text-muted">by {d.model}</span>}
-        {!latest && <span className="text-xs text-amber-400">Older version</span>}
+        {!latest && (
+          <span className="text-xs text-amber-700 dark:text-amber-400">Older version</span>
+        )}
         <div className="ml-auto flex flex-wrap gap-1.5">
           <CopyButton text={d.mermaid} label="Copy Mermaid" className="text-xs" />
           <CopyButton
@@ -264,7 +217,7 @@ function DiagramView({
             one.
           </p>
           <CodeBlock
-            code={`Regenerate the ${label.toLowerCase()} diagram for ModFactory flow ${flowId}`}
+            code={`Regenerate the ${label.toLowerCase()} diagram for ModFactory capture ${captureId}`}
             wrap
           />
         </div>
@@ -275,29 +228,17 @@ function DiagramView({
         {d.body && <p className="mt-0.5 text-sm text-muted">{d.body}</p>}
       </div>
 
-      {error ? (
-        <div className="m-4 space-y-2">
-          <p className="text-sm text-red-400">This diagram didn't render: {error}</p>
-          <CodeBlock code={d.mermaid} />
-        </div>
-      ) : (
-        <div
-          className="m-4 max-h-[70vh] overflow-auto rounded-lg border border-line p-4"
-          style={{ background: DIAGRAM_BG[theme] }}
-        >
-          {/* biome-ignore lint/a11y/noStaticElementInteractions: elements are also listed below as buttons */}
-          {/* biome-ignore lint/a11y/useKeyWithClickEvents: elements are also listed below as buttons */}
-          <div
-            ref={box}
-            className="mf-diagram flex min-h-24 justify-center [&_svg]:h-auto [&_svg]:max-w-full"
-            onClick={(e) => {
-              const hit = (e.target as Element).closest<SVGElement>('[data-mf-ref]')
-              setSelected(hit?.dataset.mfRef ?? null)
-            }}
-          />
-          {!svg && <div className="py-8 text-center text-xs text-muted">Rendering…</div>}
-        </div>
-      )}
+      <DiagramCanvas
+        diagram={d}
+        theme={theme}
+        highlight={selected ? [selected] : []}
+        onSelect={setSelected}
+        onRendered={(out, found) => {
+          setSvg(out)
+          setLabels(found)
+        }}
+        className="m-4 max-h-[70vh]"
+      />
 
       <div className="flex min-h-9 items-center gap-2 border-t border-line px-4 py-2 text-xs text-muted">
         {selected ? (
@@ -307,9 +248,9 @@ function DiagramView({
             <Button
               variant="ghost"
               className="ml-auto text-xs"
-              onClick={() => jumpToEvents(selectedRefs)}
+              onClick={() => showEvents(selectedRefs)}
             >
-              Show in timeline
+              Show events
             </Button>
           </>
         ) : (
@@ -342,25 +283,207 @@ function DiagramView({
   )
 }
 
-function markSelected(root: HTMLElement, ref: string | null) {
-  for (const node of root.querySelectorAll<SVGElement>('[data-mf-ref]'))
-    node.classList.toggle('mf-selected', node.dataset.mfRef === ref)
+/**
+ * A diagram rendered from its Mermaid source. Elements that link to events are clickable
+ * (`onSelect` gets the element's ref) and the `highlight` ones are outlined.
+ */
+export function DiagramCanvas({
+  diagram: d,
+  theme,
+  highlight,
+  onSelect,
+  onRendered,
+  scrollToHighlight = false,
+  className,
+}: {
+  diagram: Diagram
+  theme: DiagramTheme
+  highlight: string[]
+  onSelect: (ref: string | null) => void
+  /** The SVG, and each linked element's text (flowchart labels), once rendered. */
+  onRendered?: (svg: string | null, labels: Map<string, string>) => void
+  /** Scroll the diagram so the first highlighted element is in view. */
+  scrollToHighlight?: boolean
+  className?: string
+}) {
+  const [svg, setSvg] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const box = useRef<HTMLDivElement>(null)
+  const frame = useRef<HTMLDivElement>(null)
+  const linked = useMemo(() => new Map(d.elements.map((e) => [e.ref.trim(), e.eventRefs])), [d])
+  const highlightKey = highlight.join('\n')
+  const latest = useRef({ highlightKey, onRendered })
+  latest.current = { highlightKey, onRendered }
+
+  useEffect(() => {
+    let live = true
+    setError(null)
+    renderMermaid(d.mermaid, theme).then(
+      (out) => live && setSvg(out),
+      (err: unknown) => {
+        if (!live) return
+        setSvg(null)
+        setError(err instanceof Error ? err.message : String(err))
+      },
+    )
+    return () => {
+      live = false
+    }
+  }, [d.mermaid, theme])
+
+  // Put the SVG in, then mark each element that links to events so it can be clicked.
+  useEffect(() => {
+    const el = box.current
+    if (!el) return
+    el.innerHTML = svg ?? ''
+    const found = findElements(el, d.type, linked)
+    for (const [node, ref] of found) {
+      node.dataset.mfRef = ref
+      node.classList.add('mf-linked')
+      const title = document.createElementNS('http://www.w3.org/2000/svg', 'title')
+      title.textContent = `Events ${linked
+        .get(ref)
+        ?.map((s) => `#${s}`)
+        .join(' ')}. Click to select.`
+      node.prepend(title)
+    }
+    markSelected(el, latest.current.highlightKey)
+    latest.current.onRendered?.(
+      svg,
+      new Map(found.map(([node, ref]) => [ref, node.textContent?.trim() || ref])),
+    )
+  }, [svg, d.type, linked])
+
+  // Also after each render (svg), so a highlight shown on first load scrolls into view.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: svg is the trigger, not an input
+  useEffect(() => {
+    if (!box.current) return
+    const first = markSelected(box.current, highlightKey)
+    if (scrollToHighlight && first && frame.current) centerIn(frame.current, first)
+  }, [highlightKey, scrollToHighlight, svg])
+
+  if (error)
+    return (
+      <div className={cx('space-y-2', className)}>
+        <p className="text-sm text-red-700 dark:text-red-400">
+          This diagram didn't render: {error}
+        </p>
+        <CodeBlock code={d.mermaid} />
+      </div>
+    )
+  return (
+    <div
+      ref={frame}
+      className={cx('overflow-auto rounded-lg border border-line p-4', className)}
+      style={{ background: DIAGRAM_BG[theme] }}
+    >
+      {/* biome-ignore lint/a11y/noStaticElementInteractions: elements are also listed as buttons */}
+      {/* biome-ignore lint/a11y/useKeyWithClickEvents: elements are also listed as buttons */}
+      <div
+        ref={box}
+        className="mf-diagram flex min-h-24 justify-center [&_svg]:h-auto [&_svg]:max-w-full"
+        onClick={(e) => {
+          const hit = (e.target as Element).closest<SVGElement>('[data-mf-ref]')
+          onSelect(hit?.dataset.mfRef ?? null)
+        }}
+      />
+      {!svg && <div className="py-8 text-center text-xs text-muted">Rendering…</div>}
+    </div>
+  )
 }
 
-function EventChips({ seqs }: { seqs: number[] }) {
-  return (
-    <span className="flex flex-wrap gap-1">
-      {seqs.map((seq) => (
-        <button
-          key={seq}
-          onClick={() => jumpToEvents([seq])}
-          className="rounded bg-panel-2 px-1.5 py-0.5 font-mono text-[10px] text-muted hover:bg-accent-soft hover:text-accent"
-        >
-          #{seq}
-        </button>
-      ))}
-    </span>
+/** The diagrams that include this event, with the elements it's part of highlighted. */
+export function EventDiagrams({
+  seq,
+  type,
+  findings,
+}: {
+  seq: number
+  /** The event's type: API calls open on the sequence diagram, other events on the journey. */
+  type: string
+  findings: Finding[]
+}) {
+  const theme = useAppTheme()
+  const { showEvents } = useCaptureNav()
+  const diagrams = useMemo(
+    () => latestDiagrams(findings).filter((d) => d.elements.some((e) => e.eventRefs.includes(seq))),
+    [findings, seq],
   )
+  const preferred: DiagramType = type === 'network' ? 'api_sequence' : 'user_journey'
+  const [tab, setTab] = useState<DiagramType | null>(null)
+  const d =
+    diagrams.find((x) => x.type === tab) ??
+    diagrams.find((x) => x.type === preferred) ??
+    diagrams[0]
+  if (!d) return null
+  const refs = d.elements.filter((e) => e.eventRefs.includes(seq)).map((e) => e.ref.trim())
+
+  return (
+    <div>
+      {diagrams.length > 1 && (
+        <div role="tablist" className="mb-2 flex gap-1">
+          {diagrams.map((x) => (
+            <button
+              key={x.type}
+              role="tab"
+              aria-selected={x.type === d.type}
+              onClick={() => setTab(x.type)}
+              className={cx(
+                'rounded-lg px-2.5 py-1 text-sm transition',
+                x.type === d.type ? 'bg-panel-2 text-fg' : 'text-muted hover:text-fg',
+              )}
+            >
+              {DIAGRAM_TYPES[x.type].label}
+            </button>
+          ))}
+        </div>
+      )}
+      <DiagramCanvas
+        key={d.id}
+        diagram={d}
+        theme={theme}
+        highlight={refs}
+        scrollToHighlight
+        className="max-h-[60vh]"
+        onSelect={(ref) => {
+          const events = d.elements.find((e) => e.ref.trim() === ref)?.eventRefs
+          if (events?.length) showEvents(events)
+        }}
+      />
+      <p className="mt-2 text-xs text-muted">
+        {DIAGRAM_TYPES[d.type].label} v{d.version}. Click another step to go to its events.
+      </p>
+    </div>
+  )
+}
+
+/**
+ * Outline the elements whose ref is in `refsKey` (newline-separated), and the arrow of a
+ * highlighted sequence message. Returns the first highlighted element.
+ */
+function markSelected(root: HTMLElement, refsKey: string): SVGElement | null {
+  const refs = new Set(refsKey ? refsKey.split('\n') : [])
+  let first: SVGElement | null = null
+  for (const node of root.querySelectorAll<SVGElement>('[data-mf-ref]')) {
+    const on = refs.has(node.dataset.mfRef ?? '')
+    node.classList.toggle('mf-selected', on)
+    if (on) first ??= node
+    // Mermaid draws a sequence message as its text followed by its arrow.
+    const arrow = node.nextElementSibling
+    if (arrow?.matches('.messageLine0, .messageLine1')) arrow.classList.toggle('mf-selected', on)
+  }
+  return first
+}
+
+/** Scroll `frame` so `node` sits in the middle of it, without moving the page. */
+function centerIn(frame: HTMLElement, node: Element) {
+  const f = frame.getBoundingClientRect()
+  const n = node.getBoundingClientRect()
+  frame.scrollTo({
+    top: frame.scrollTop + n.top - f.top - (f.height - n.height) / 2,
+    left: frame.scrollLeft + n.left - f.left - (f.width - n.width) / 2,
+    behavior: 'smooth',
+  })
 }
 
 /** Flowchart refs are node ids: show the node's label (read from the SVG) next to it. */

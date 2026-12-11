@@ -31,10 +31,6 @@ export function renderMermaid(source: string, theme: DiagramTheme): Promise<stri
   return job
 }
 
-export function currentTheme(): DiagramTheme {
-  return document.documentElement.classList.contains('dark') ? 'dark' : 'light'
-}
-
 /** A standalone SVG with the theme's background painted in. */
 export function standaloneSvg(svg: string, theme: DiagramTheme) {
   const doc = new DOMParser().parseFromString(svg, 'image/svg+xml')

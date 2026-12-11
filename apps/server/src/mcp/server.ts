@@ -3,12 +3,12 @@ import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
 import {
   ArtifactData,
   BusinessRuleData,
+  CaptureStatus,
   DIAGRAM_TYPES,
   DiagramElement,
   DiagramType,
   EventRefs,
   FindingKind,
-  FlowStatus,
   ImprovementData,
   PainPointData,
   SlowApiData,
@@ -24,7 +24,7 @@ import { VERSION } from '../version.ts'
 import {
   diagramInstructions,
   GENERATE_DIAGRAMS_PROMPT,
-  PROCESS_FLOW_PROMPT,
+  PROCESS_CAPTURE_PROMPT,
   PROCESSING_INSTRUCTIONS,
   SERVER_INSTRUCTIONS,
 } from './instructions.ts'
@@ -50,18 +50,20 @@ const safe =
     }
   }
 
+const captureId = z.string().describe('The capture, e.g. cap_...')
+
 const common = {
-  flowId: z.string().describe('The flow this finding belongs to, e.g. flw_...'),
+  captureId: z.string().describe('The capture this finding belongs to, e.g. cap_...'),
   title: z.string().min(1).max(200).describe('Short, specific title.'),
   body: z.string().optional().describe('Longer explanation in markdown, if useful.'),
   eventRefs: EventRefs,
   model: z.string().describe('Your exact model name, e.g. "Claude Opus 5.5".'),
 }
 
-/** The transcript and the first page of events: what an AI needs to start on a flow. */
-function captureOverview(flowId: string, eventCount: number) {
-  const transcript = domain.getFlowEvents(flowId, { types: ['transcript'], limit: 1000 })
-  const events = domain.getFlowEvents(flowId, { limit: 200 })
+/** The transcript and the first page of events: what an AI needs to start on a capture. */
+function captureOverview(captureId: string, eventCount: number) {
+  const transcript = domain.getCaptureEvents(captureId, { types: ['transcript'], limit: 1000 })
+  const events = domain.getCaptureEvents(captureId, { limit: 200 })
   return {
     transcript: transcript.map((e) => ({
       seq: e.seq,
@@ -69,7 +71,8 @@ function captureOverview(flowId: string, eventCount: number) {
       text: (e.payload as { text: string }).text,
     })),
     events,
-    more: eventCount > events.length ? 'Use get_flow_events with afterSeq to read the rest.' : null,
+    more:
+      eventCount > events.length ? 'Use get_capture_events with afterSeq to read the rest.' : null,
   }
 }
 
@@ -104,22 +107,24 @@ export function createMcpServer(user: AuthedUser, clientName?: string) {
       annotations: { readOnlyHint: true },
     },
     safe(() => {
-      const { projectCount, flowCounts } = domain.serverStats()
-      const total = Object.values(flowCounts).reduce((a, b) => a + b, 0)
+      const { projectCount, flowCount, captureCounts, openRequests } = domain.serverStats()
+      const total = Object.values(captureCounts).reduce((a, b) => a + b, 0)
       const next =
         projectCount === 0
-          ? 'The server is empty. In the browser, finish the ModFactory setup: create a project, install ModCap, and record a first flow. Then ask me to "show flows".'
+          ? 'The server is empty. In the browser, finish the ModFactory setup: create a project, install ModCap, and capture a first flow. Then ask me to "show flows".'
           : total === 0
-            ? 'No flows recorded yet. Record one with ModCap (click its toolbar icon, then Start flow), then ask me to "show flows".'
-            : flowCounts.unprocessed > 0
-              ? `${flowCounts.unprocessed} flow(s) are waiting to be processed. Ask me to "process the latest flow".`
+            ? 'Nothing captured yet. In ModCap (click its toolbar icon), pick a flow and click Start recording; or ask participants to capture a flow from its page in the console. Then ask me to "show flows".'
+            : captureCounts.unprocessed > 0
+              ? `${captureCounts.unprocessed} capture(s) are waiting to be processed. Ask me to "process the latest capture", or to process a flow by name.`
               : 'Everything is processed. Ask me about the findings, e.g. "what were the biggest pain points?"'
       return json({
         hello: `Connected to ModFactory as ${user.displayName ?? user.username}.`,
         server: { url: config.publicUrl, version: VERSION },
         client: actor().client ?? null,
         projects: projectCount,
-        flows: flowCounts,
+        flows: flowCount,
+        captures: captureCounts,
+        openCaptureRequests: openRequests,
         next,
       })
     }),
@@ -140,12 +145,8 @@ export function createMcpServer(user: AuthedUser, clientName?: string) {
     {
       title: 'List flows',
       description:
-        'List captured flows, newest first. Use this for "show flows". Unprocessed flows are waiting for an AI to analyze them.',
-      inputSchema: {
-        projectId: z.string().optional(),
-        status: FlowStatus.optional(),
-        limit: z.number().int().max(200).optional(),
-      },
+        'List flows: the named business tasks participants capture, e.g. "Add Customer", with how many captures each has and how many are unprocessed. Use this for "show flows".',
+      inputSchema: { projectId: z.string().optional() },
       annotations: { readOnlyHint: true },
     },
     safe((args) => json(domain.listFlows(args))),
@@ -156,30 +157,72 @@ export function createMcpServer(user: AuthedUser, clientName?: string) {
     {
       title: 'Get flow',
       description:
-        'Get one flow: who, which project, status, who processed it, and its findings grouped by kind.',
-      inputSchema: { flowId: z.string() },
+        'Get one flow: its description, its captures (one per participant recording, with status) and the capture requests still open.',
+      inputSchema: { flowId: z.string().describe('The flow, e.g. flw_...') },
       annotations: { readOnlyHint: true },
     },
     safe(({ flowId }) => {
       const flow = domain.getFlow(flowId)
-      const findings = domain.listFindings({ flowId })
-      const byKind = Object.groupBy(findings, (f) => f.kind)
-      const hint =
-        flow.status === 'unprocessed'
-          ? 'This flow has not been processed. Offer to process it; if the user agrees, call start_processing.'
-          : undefined
-      return json({ flow, findings: byKind, hint })
+      const captures = domain.listCaptures({ flowId })
+      const unprocessed = captures.filter((c) => c.status === 'unprocessed').length
+      const hint = unprocessed
+        ? `${unprocessed} capture(s) of this flow are unprocessed. Offer to process them; if the user agrees, call start_processing for each, one capture at a time.`
+        : undefined
+      return json({
+        flow,
+        captures,
+        openRequests: domain.listRequests({ flowId, open: true }),
+        hint,
+      })
     }),
   )
 
   server.registerTool(
-    'get_flow_events',
+    'list_captures',
     {
-      title: 'Get flow events',
+      title: 'List captures',
       description:
-        'Page through the raw capture timeline of a flow. Each event has a seq; pass the last seq you saw as afterSeq to get the next page.',
+        "List captures, newest first. A capture is one participant's recording of a flow. Filter by flow or status; unprocessed captures are waiting for an AI to analyze them.",
       inputSchema: {
-        flowId: z.string(),
+        projectId: z.string().optional(),
+        flowId: z.string().optional(),
+        status: CaptureStatus.optional(),
+        limit: z.number().int().max(200).optional(),
+      },
+      annotations: { readOnlyHint: true },
+    },
+    safe((args) => json(domain.listCaptures(args))),
+  )
+
+  server.registerTool(
+    'get_capture',
+    {
+      title: 'Get capture',
+      description:
+        'Get one capture: its flow, who recorded it, status, who processed it, and its findings grouped by kind.',
+      inputSchema: { captureId },
+      annotations: { readOnlyHint: true },
+    },
+    safe(({ captureId }) => {
+      const capture = domain.getCapture(captureId)
+      const findings = domain.listFindings({ captureId })
+      const byKind = Object.groupBy(findings, (f) => f.kind)
+      const hint =
+        capture.status === 'unprocessed'
+          ? 'This capture has not been processed. Offer to process it; if the user agrees, call start_processing.'
+          : undefined
+      return json({ capture, findings: byKind, hint })
+    }),
+  )
+
+  server.registerTool(
+    'get_capture_events',
+    {
+      title: 'Get capture events',
+      description:
+        'Page through the raw timeline of a capture. Each event has a seq; pass the last seq you saw as afterSeq to get the next page.',
+      inputSchema: {
+        captureId,
         afterSeq: z.number().int().optional(),
         limit: z.number().int().max(500).optional().describe('Default 200.'),
         types: z
@@ -198,8 +241,8 @@ export function createMcpServer(user: AuthedUser, clientName?: string) {
       },
       annotations: { readOnlyHint: true },
     },
-    safe(({ flowId, afterSeq, limit, types }) => {
-      const events = domain.getFlowEvents(flowId, { afterSeq, limit: limit ?? 200, types })
+    safe(({ captureId, afterSeq, limit, types }) => {
+      const events = domain.getCaptureEvents(captureId, { afterSeq, limit: limit ?? 200, types })
       const last = events.at(-1)
       return json({
         events,
@@ -213,10 +256,11 @@ export function createMcpServer(user: AuthedUser, clientName?: string) {
     {
       title: 'List findings',
       description:
-        'List findings (steps, use cases, business rules, pain points, improvements, slow APIs, artifacts, diagrams) for a project or flow.',
+        'List findings (steps, use cases, business rules, pain points, improvements, slow APIs, artifacts, diagrams) for a project, a flow (all its captures) or one capture.',
       inputSchema: {
         projectId: z.string().optional(),
         flowId: z.string().optional(),
+        captureId: z.string().optional(),
         kind: FindingKind.optional(),
       },
       annotations: { readOnlyHint: true },
@@ -229,27 +273,29 @@ export function createMcpServer(user: AuthedUser, clientName?: string) {
   server.registerTool(
     'start_processing',
     {
-      title: 'Start processing a flow',
+      title: 'Start processing a capture',
       description:
-        'Claim an unprocessed flow and get the instructions for analyzing it, plus the transcript and an overview of the capture. Call this before writing findings.',
-      inputSchema: { flowId: z.string() },
+        'Claim an unprocessed capture and get the instructions for analyzing it, plus the transcript and an overview of the recording. Call this before writing findings. Process one capture at a time.',
+      inputSchema: { captureId },
     },
-    safe(({ flowId }) => {
-      const flow = domain.claimFlow(flowId, actor())
+    safe(({ captureId }) => {
+      const capture = domain.claimCapture(captureId, actor())
       return json({
         instructions: PROCESSING_INSTRUCTIONS,
         diagramInstructions: diagramInstructions(),
-        flow: {
-          id: flow.id,
-          project: flow.project,
-          participant: flow.participant,
-          startUrl: flow.startUrl,
-          startedAt: flow.startedAt,
-          endedAt: flow.endedAt,
-          eventCount: flow.eventCount,
-          claimExpiresAt: flow.claimExpiresAt,
+        capture: {
+          id: capture.id,
+          flow: capture.flow,
+          request: capture.request,
+          project: capture.project,
+          participant: capture.participant,
+          startUrl: capture.startUrl,
+          startedAt: capture.startedAt,
+          endedAt: capture.endedAt,
+          eventCount: capture.eventCount,
+          claimExpiresAt: capture.claimExpiresAt,
         },
-        ...captureOverview(flowId, flow.eventCount),
+        ...captureOverview(captureId, capture.eventCount),
       })
     }),
   )
@@ -259,41 +305,45 @@ export function createMcpServer(user: AuthedUser, clientName?: string) {
   server.registerTool(
     'start_diagrams',
     {
-      title: 'Start making diagrams for a flow',
+      title: 'Start making diagrams for a capture',
       description:
-        "Get the instructions for drawing a flow's diagrams (user journey, friction flowchart, API sequence), with the transcript, the first page of events, the findings so far and the diagram versions already saved. Use when the user asks to make, remake or regenerate diagrams. Processing a flow with start_processing includes the same instructions.",
+        "Get the instructions for drawing a capture's diagrams (user journey, friction flowchart, API sequence), with the transcript, the first page of events, the findings so far and the diagram versions already saved. Use when the user asks to make, remake or regenerate diagrams. Processing a capture with start_processing includes the same instructions.",
       inputSchema: {
-        flowId: z.string(),
+        captureId,
         diagramTypes: z
           .array(DiagramType)
           .optional()
           .describe('Only these diagrams, e.g. when asked to remake one. Default: all three.'),
       },
     },
-    safe(({ flowId, diagramTypes }) => {
-      const flow = domain.getFlow(flowId)
-      if (flow.status === 'capturing')
-        throw new domain.DomainError('Flow is still being captured. Try again when it stops.', 409)
+    safe(({ captureId, diagramTypes }) => {
+      const capture = domain.getCapture(captureId)
+      if (capture.status === 'capturing')
+        throw new domain.DomainError(
+          'This capture is still recording. Try again when it stops.',
+          409,
+        )
       const wanted = diagramTypes?.length ? diagramTypes : DiagramType.options
       const findings = domain
-        .listFindings({ flowId })
+        .listFindings({ captureId })
         .filter((f) => f.kind !== 'diagram')
         .map(({ id, kind, title, data, eventRefs }) => ({ id, kind, title, data, eventRefs }))
       return json({
         instructions: diagramInstructions(),
         make: wanted.map((type) => ({ diagramType: type, label: DIAGRAM_TYPES[type].label })),
-        flow: {
-          id: flow.id,
-          title: flow.title,
-          summary: flow.summary,
-          project: flow.project,
-          participant: flow.participant,
-          status: flow.status,
-          eventCount: flow.eventCount,
+        capture: {
+          id: capture.id,
+          flow: capture.flow,
+          title: capture.title,
+          summary: capture.summary,
+          project: capture.project,
+          participant: capture.participant,
+          status: capture.status,
+          eventCount: capture.eventCount,
         },
-        existingVersions: diagrams.listDiagramVersions(flowId),
+        existingVersions: diagrams.listDiagramVersions(captureId),
         findings,
-        ...captureOverview(flowId, flow.eventCount),
+        ...captureOverview(captureId, capture.eventCount),
       })
     }),
   )
@@ -303,9 +353,9 @@ export function createMcpServer(user: AuthedUser, clientName?: string) {
     {
       title: 'Save diagram',
       description:
-        'Save one Mermaid diagram of a flow as a new version. It is checked first: Mermaid syntax, every element linked to real events, no captured data, readable in light and dark themes. If it returns problems, fix all of them and call it again with the whole corrected diagram.',
+        'Save one Mermaid diagram of a capture as a new version. It is checked first: Mermaid syntax, every element linked to real events, no captured data, readable in light and dark themes. If it returns problems, fix all of them and call it again with the whole corrected diagram.',
       inputSchema: {
-        flowId: z.string(),
+        captureId,
         diagramType: DiagramType,
         title: z.string().min(1).max(200).describe('Short title, e.g. "Edit a player\'s team".'),
         mermaid: z.string().min(1).max(50_000).describe('Mermaid source, without ``` fences.'),
@@ -325,7 +375,7 @@ export function createMcpServer(user: AuthedUser, clientName?: string) {
         diagramType: input.diagramType,
         version,
         saved: `Saved ${DIAGRAM_TYPES[input.diagramType].label} v${version}.`,
-        view: `${config.publicUrl}/flows/${input.flowId}#diagrams`,
+        view: `${config.publicUrl}/captures/${input.captureId}#diagrams`,
       })
     }),
   )
@@ -341,12 +391,12 @@ export function createMcpServer(user: AuthedUser, clientName?: string) {
       name,
       { title, description, inputSchema: { ...common, ...data.shape } },
       safe((args: Record<string, unknown>) => {
-        const { flowId, title, body, eventRefs, model, ...rest } = args as z.infer<
+        const { captureId, title, body, eventRefs, model, ...rest } = args as z.infer<
           z.ZodObject<typeof common>
         > &
           Record<string, unknown>
         const id = domain.addFinding(
-          { flowId, kind, title, body, eventRefs, model, data: rest },
+          { captureId, kind, title, body, eventRefs, model, data: rest },
           actor(),
         )
         return json({ id })
@@ -357,7 +407,7 @@ export function createMcpServer(user: AuthedUser, clientName?: string) {
     'add_step',
     'step',
     'Add step',
-    'Record one step the user took in the flow.',
+    'Record one step the user took in the capture.',
     StepData,
   )
   findingTool(
@@ -371,7 +421,7 @@ export function createMcpServer(user: AuthedUser, clientName?: string) {
     'add_business_rule',
     'business_rule',
     'Add business rule',
-    'Record a business rule seen in, or stated during, the flow.',
+    'Record a business rule seen in, or stated during, the capture.',
     BusinessRuleData,
   )
   findingTool(
@@ -408,26 +458,28 @@ export function createMcpServer(user: AuthedUser, clientName?: string) {
     {
       title: 'Complete processing',
       description:
-        'Mark a flow processed once all findings are written. Records your model, the developer and the time.',
+        'Mark a capture processed once all findings are written. Records your model, the developer and the time.',
       inputSchema: {
-        flowId: z.string(),
+        captureId,
         model: z.string().describe('Your exact model name, e.g. "Claude Opus 5.5".'),
         title: z
           .string()
           .max(200)
-          .describe('Short name for the flow, e.g. "Create customer invoice".'),
+          .describe(
+            'Short title for what this capture shows, e.g. "Create customer invoice, with approval".',
+          ),
         summary: z
           .string()
           .max(2000)
           .describe('2 to 4 sentences: what the user did and the main findings.'),
       },
     },
-    safe(({ flowId, ...input }) => {
-      const flow = domain.completeProcessing(flowId, input, actor())
+    safe(({ captureId, ...input }) => {
+      const capture = domain.completeProcessing(captureId, input, actor())
       return json({
         ok: true,
-        status: flow.status,
-        processed: `Processed ${flow.processedAt} by ${flow.processedByModel}, run by ${flow.processedBy?.displayName ?? user.username}`,
+        status: capture.status,
+        processed: `Processed ${capture.processedAt} by ${capture.processedByModel}, run by ${capture.processedBy?.displayName ?? user.username}`,
       })
     }),
   )
@@ -437,27 +489,29 @@ export function createMcpServer(user: AuthedUser, clientName?: string) {
   server.registerPrompt(
     'generate_diagrams',
     {
-      title: 'Make diagrams for a flow',
+      title: 'Make diagrams for a capture',
       description:
-        "Draw a flow's user journey, friction flowchart and API sequence diagram, and save them to ModFactory.",
-      argsSchema: { flowId: z.string() },
+        "Draw a capture's user journey, friction flowchart and API sequence diagram, and save them to ModFactory.",
+      argsSchema: { captureId: z.string() },
     },
-    ({ flowId }) => ({
+    ({ captureId }) => ({
       messages: [
-        { role: 'user', content: { type: 'text', text: GENERATE_DIAGRAMS_PROMPT(flowId) } },
+        { role: 'user', content: { type: 'text', text: GENERATE_DIAGRAMS_PROMPT(captureId) } },
       ],
     }),
   )
 
   server.registerPrompt(
-    'process_flow',
+    'process_capture',
     {
-      title: 'Process a flow',
-      description: 'Analyze an unprocessed ModFactory flow and write the results back.',
-      argsSchema: { flowId: z.string() },
+      title: 'Process a capture',
+      description: 'Analyze an unprocessed ModFactory capture and write the results back.',
+      argsSchema: { captureId: z.string() },
     },
-    ({ flowId }) => ({
-      messages: [{ role: 'user', content: { type: 'text', text: PROCESS_FLOW_PROMPT(flowId) } }],
+    ({ captureId }) => ({
+      messages: [
+        { role: 'user', content: { type: 'text', text: PROCESS_CAPTURE_PROMPT(captureId) } },
+      ],
     }),
   )
 

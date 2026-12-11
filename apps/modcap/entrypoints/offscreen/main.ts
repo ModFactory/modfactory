@@ -1,5 +1,5 @@
 /**
- * Offscreen recorder: the only ModCap context that can hold the microphone during a flow.
+ * Offscreen recorder: the only ModCap context that can hold the microphone during a capture.
  * The background starts and stops it; it cuts narration into clips and sends each one back.
  */
 import type { MicHealth, OffscreenRequest } from '@/lib/messages'
@@ -18,7 +18,7 @@ let segmenter: Segmenter | null = null
 /** Clips cut on stop are returned to the caller instead of sent. */
 let finalClips: Clip[] | null = null
 
-async function start(deviceId: string, flowStartedAt: number) {
+async function start(deviceId: string, captureStartedAt: number) {
   await end()
   let stream: MediaStream
   let usedDefault = false
@@ -34,7 +34,10 @@ async function start(deviceId: string, flowStartedAt: number) {
   const capturedAt = Date.now()
   segmenter = new Segmenter((pcm, startSample) => {
     const clip: Clip = {
-      t: Math.max(0, Math.round(capturedAt + (startSample / SAMPLE_RATE) * 1000 - flowStartedAt)),
+      t: Math.max(
+        0,
+        Math.round(capturedAt + (startSample / SAMPLE_RATE) * 1000 - captureStartedAt),
+      ),
       durationMs: Math.round((pcm.length / SAMPLE_RATE) * 1000),
       wav: encodeWav(pcm),
     }
@@ -81,7 +84,7 @@ browser.runtime.onMessage.addListener((msg: OffscreenRequest, _sender, sendRespo
   const run = async () => {
     if (msg.type === 'start') {
       try {
-        return { ok: true, ...(await start(msg.deviceId, msg.flowStartedAt)) }
+        return { ok: true, ...(await start(msg.deviceId, msg.captureStartedAt)) }
       } catch (err) {
         const e = err as DOMException
         return {

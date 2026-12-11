@@ -14,7 +14,7 @@
     "node": ">=22"
   },
   "scripts": {
-    "start": "npm run build:app && npm run start -w @modfactory/server",
+    "start": "node scripts/launch.mjs",
     "dev": "concurrently -k -n server,console,modcap -c blue,magenta,green \"npm run dev -w @modfactory/server\" \"npm run dev -w @modfactory/console\" \"npm run dev -w @modfactory/modcap\"",
     "dev:app": "concurrently -k -n server,console -c blue,magenta \"npm run dev -w @modfactory/server\" \"npm run dev -w @modfactory/console\"",
     "build": "npm run build --workspaces --if-present",

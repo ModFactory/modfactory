@@ -27,13 +27,20 @@ ModFactory is one Node.js app plus one browser extension, in one repo.
 
 | Path | Package | What it is |
 | --- | --- | --- |
-| `apps/server` | `@modfactory/server` | Hono on Node. REST for ModCap and the console, MCP server at `/mcp`, `/connect` pairing page, SSE stream. Serves the built console. SQLite via Drizzle, files in `~/.modfactory`. |
-| `apps/console` | `@modfactory/console` | Admin web app: projects, participants, flows, findings, Connect your AI. React + Vite + Tailwind + TanStack Query. |
+| `apps/server` | `@modfactory/server` | Hono on Node. REST for ModCap and the console, MCP server at `/mcp`, `/connect` pairing page, SSE stream. Serves the built console. SQLite via Drizzle, files in `~/.modfactory` (or the install's `.env` says where). `npm start` runs `scripts/launch.mjs` first: it checks the port and data folder, asks when another install or program is in the way, and saves the answers to `.env`. |
+| `apps/console` | `@modfactory/console` | Admin web app: projects, participants, flows, captures, capture requests, findings, Connect your AI. React + Vite + Tailwind + TanStack Query. |
 | `apps/modcap` | `@modfactory/modcap` | **ModCap**, the Chrome extension. WXT, MV3. |
 | `packages/shared` | `@modfactory/shared` | Zod schemas and constants every app shares: capture events, finding kinds, the page↔extension protocol. Source-only TS, bundled by each app. |
 | `packages/modspec` | `@modfactory/modspec` | **ModSpec**, reserved name for future spec tooling. |
 
 ## Key flows
+
+### Terms
+- **Flow**: a named business task in a project, such as *Add Customer* (`flw_`). An admin creates it in the console, or a participant names it in ModCap when they start recording. Names are unique per project, ignoring case.
+- **Capture**: one participant's recording of one flow (`cap_`). A flow collects many captures: *Add Customer* captured by three people is one flow with three captures. Events, screenshots, narration and findings belong to a capture.
+- **Capture request**: an admin asking a participant to capture a flow (`req_`), with an optional note. Status: `pending` → `in_progress` (ModCap started a capture for it) → `captured`, or `declined` (by the participant) or `cancelled` (by the admin). A participant has at most one open request per flow.
+
+ModCap 0.2 called a capture a "flow". Migration `0002` turned each of those into a flow with one capture, keeping the old id for the flow and giving the capture the same suffix with `cap_`.
 
 ### Pairing (one-click setup)
 1. Admin adds a participant; the server issues a 6-digit code.
@@ -45,26 +52,33 @@ ModFactory is one Node.js app plus one browser extension, in one repo.
 The confirmation step is what stops a hostile page from planting a fake tag and pointing ModCap at its own server.
 
 ### Capture
-`POST /api/ext/flows` → `POST /api/ext/flows/:id/events` (batches of up to 500, idempotent per `seq`) → `POST /api/ext/flows/:id/stop`. Screenshots arrive as data URLs and are stored as blob files. Every write publishes a live event to the console over SSE.
+`POST /api/ext/captures {requestId | flowId | flowName}` → `POST /api/ext/captures/:id/events` (batches of up to 500, idempotent per `seq`) → `POST /api/ext/captures/:id/stop`. Screenshots arrive as data URLs and are stored as blob files. Every write publishes a live event to the console over SSE.
+
+Starting with `flowName` finds the flow by name or creates it. Starting with `flowId` answers the participant's oldest pending request for that flow, if there is one. Stopping marks the capture's request `captured`.
+
+ModCap 0.2's routes still work: `POST /api/ext/flows` starts a capture under a new flow named after the page, and `/api/ext/flows/:id/{events,stop,audio}` accept its ids. ModCap 0.3 falls back to them when a server has no `/api/ext/captures`.
+
+### Capture requests
+The admin picks participants on a flow's page and sends a request (`POST /api/flows/:id/requests`). ModCap polls `GET /api/ext/requests` once a minute with `chrome.alarms`, shows the number of open requests as a red badge on its toolbar icon (REC while recording), and opens its own request window once for each new request. The participant starts the capture from there or from the popup, or declines it (`POST /api/ext/requests/:id/decline`).
 
 ### AI processing (the hub and spoke)
 ModFactory has no model and stores no AI keys. A developer creates a personal MCP token in the console and adds `/mcp` to their AI client.
 
-1. `list_flows`: the AI sees unprocessed flows.
-2. `start_processing`: claims the flow (30-minute lease so two AIs don't collide) and returns **the processing instructions**, the transcript and the first page of events.
-3. The AI reads more with `get_flow_events` and writes results with typed tools: `add_step`, `add_use_case`, `add_business_rule`, `add_pain_point`, `add_improvement`, `flag_slow_api`, `save_artifact`. Each tool validates its input with the Zod schema in `packages/shared/src/findings.ts`, so results have the same shape whatever model wrote them.
+1. `list_flows` and `list_captures`: the AI sees the flows and their unprocessed captures. It processes one capture at a time.
+2. `start_processing`: claims the capture (30-minute lease so two AIs don't collide) and returns **the processing instructions**, the transcript and the first page of events.
+3. The AI reads more with `get_capture_events` and writes results with typed tools: `add_step`, `add_use_case`, `add_business_rule`, `add_pain_point`, `add_improvement`, `flag_slow_api`, `save_artifact`. Each tool validates its input with the Zod schema in `packages/shared/src/findings.ts`, so results have the same shape whatever model wrote them.
 4. `save_diagram`, three times: a user journey, a friction flowchart and an API sequence diagram, in Mermaid (see Diagrams below).
-5. `complete_processing`: marks the flow processed with the model name, the developer (from the token) and the time.
+5. `complete_processing`: marks the capture processed with the model name, the developer (from the token) and the time.
 
 The processing instructions live in `apps/server/src/mcp/instructions.ts`. That file is the product's "prompt", so treat changes to it like code changes.
 
 ### Diagrams
-Each processed flow gets three Mermaid diagrams, for people to paste into GitHub, Jira, Confluence or Notion: a **user journey** (steps scored 1 to 5 by how the participant felt), a **friction flowchart** (pain, slow, like and workaround nodes) and an **API sequence** (user actions and the calls they trigger, slow calls flagged).
+Each processed capture gets three Mermaid diagrams, for people to paste into GitHub, Jira, Confluence or Notion: a **user journey** (steps scored 1 to 5 by how the participant felt), a **friction flowchart** (pain, slow, like and workaround nodes) and an **API sequence** (user actions and the calls they trigger, slow calls flagged).
 
 - **The AI draws them.** The instructions are in `apps/server/instructions/diagrams.md`, read fresh on every call, so an edit applies to the next request with no rebuild or restart. `start_processing` includes them; `start_diagrams` hands them out on their own, for making or remaking diagrams on request.
-- **The server checks them before saving** (`apps/server/src/diagrams.ts`). The diagram must parse with Mermaid's own parser. That parser needs a DOM, so it runs in a worker thread with jsdom (`src/lib/mermaid-worker.ts`), away from the main thread's globals. Every flowchart node, journey task and sequence message must link to events that exist in the flow. No values captured in the session may appear (typed values, values from request and response bodies, query strings), and neither may emails, UUIDs or ids in URL paths. Theme settings are not allowed, palette fills must set a text color, and highlights must be translucent, so the diagram reads on light and dark pages. Any problems go back to the AI as one numbered list, and nothing is saved until it passes.
-- **Versions.** Diagrams are findings of kind `diagram`. Each save is a new version (1, 2, 3...) per flow and type. Nothing regenerates on its own, and old versions stay.
-- **Console.** The flow page renders them with the same Mermaid version, previews them in light or dark, copies the source as Mermaid or as a Markdown block, and downloads SVG or PNG. Click an element to see its events, then jump to them in the timeline.
+- **The server checks them before saving** (`apps/server/src/diagrams.ts`). The diagram must parse with Mermaid's own parser. That parser needs a DOM, so it runs in a worker thread with jsdom (`src/lib/mermaid-worker.ts`), away from the main thread's globals. Every flowchart node, journey task and sequence message must link to events that exist in the capture. No values captured in the session may appear (typed values, values from request and response bodies, query strings), and neither may emails, UUIDs or ids in URL paths. Theme settings are not allowed, palette fills must set a text color, and highlights must be translucent, so the diagram reads on light and dark pages. Any problems go back to the AI as one numbered list, and nothing is saved until it passes.
+- **Versions.** Diagrams are findings of kind `diagram`. Each save is a new version (1, 2, 3...) per capture and type. Nothing regenerates on its own, and old versions stay.
+- **Console.** The capture page renders them with the same Mermaid version, previews them in light or dark, copies the source as Mermaid or as a Markdown block, and downloads SVG or PNG. Click an element to see its events, then jump to them in the timeline.
 
 ## Decisions
 
@@ -73,7 +87,7 @@ Each processed flow gets three Mermaid diagrams, for people to paste into GitHub
 - **Default port 6633**, which spells MODF on a phone keypad. IANA lists 6633 for OpenFlow, which is very unlikely on a developer laptop. Override with `MODFACTORY_PORT`.
 - **Stateless MCP.** A fresh server per request, attributed to the token's user, so the server scales horizontally with no sticky sessions.
 - **REST for ingest, MCP for AI.** The design doc says ModCap uploads "through its MCP interface". It uses plain REST instead, because MCP is built for model tool calls, not bulk streaming uploads. Both paths go through the same `domain.ts`.
-- **Narration is transcribed on the server, locally.** ModCap records the mic in an offscreen document (a service worker can't), cuts the audio into clips at pauses, and uploads each clip to `/api/ext/flows/:id/audio`. The server stores it and runs Whisper (transformers.js + ONNX Runtime, CPU) on it, then returns the segments. ModCap puts `audio` and `transcript` events on the timeline itself, so sequence numbers stay its own. No audio leaves the server and there are no API keys. The browser's speech API was ruled out because it sends audio to Google and can't choose a microphone. Mic permission is granted once on ModCap's `mic.html` page, because Chrome only shows the prompt on a visible page.
+- **Narration is transcribed on the server, locally.** ModCap records the mic in an offscreen document (a service worker can't), cuts the audio into clips at pauses, and uploads each clip to `/api/ext/captures/:id/audio`. The server stores it and runs Whisper (transformers.js + ONNX Runtime, CPU) on it, then returns the segments. ModCap puts `audio` and `transcript` events on the timeline itself, so sequence numbers stay its own. No audio leaves the server and there are no API keys. The browser's speech API was ruled out because it sends audio to Google and can't choose a microphone. Mic permission is granted once on ModCap's `mic.html` page, because Chrome only shows the prompt on a visible page.
 - **SQLite first.** Zero setup on localhost. A Postgres option for shared deployments is an open item.
 
 ## Open items

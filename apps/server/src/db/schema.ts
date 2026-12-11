@@ -1,8 +1,8 @@
 import { sql } from 'drizzle-orm'
 import { index, integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
 
-const createdAt = () =>
-  text('created_at').notNull().default(sql`(strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`)
+const createdAt = (column = 'created_at') =>
+  text(column).notNull().default(sql`(strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`)
 
 export const users = sqliteTable('users', {
   id: text('id').primaryKey(),
@@ -68,6 +68,7 @@ export const participants = sqliteTable(
   (t) => [index('participants_project_idx').on(t.projectId)],
 )
 
+/** A named business task in a project, e.g. "Add Customer". Participants capture it. */
 export const flows = sqliteTable(
   'flows',
   {
@@ -75,6 +76,25 @@ export const flows = sqliteTable(
     projectId: text('project_id')
       .notNull()
       .references(() => projects.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    description: text('description'),
+    createdBy: text('created_by').references(() => users.id, { onDelete: 'set null' }),
+    createdAt: createdAt(),
+  },
+  (t) => [index('flows_project_idx').on(t.projectId)],
+)
+
+/** One participant's recording of a flow: clicks, screens, network calls and narration. */
+export const captures = sqliteTable(
+  'captures',
+  {
+    id: text('id').primaryKey(),
+    projectId: text('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    flowId: text('flow_id')
+      .notNull()
+      .references(() => flows.id, { onDelete: 'cascade' }),
     participantId: text('participant_id')
       .notNull()
       .references(() => participants.id, { onDelete: 'cascade' }),
@@ -87,7 +107,7 @@ export const flows = sqliteTable(
     eventCount: integer('event_count').notNull().default(0),
     startedAt: text('started_at').notNull(),
     endedAt: text('ended_at'),
-    /** Processing claim, so two developers' AIs do not process the same flow at once. */
+    /** Processing claim, so two developers' AIs do not process the same capture at once. */
     claimedBy: text('claimed_by').references(() => users.id),
     claimExpiresAt: text('claim_expires_at'),
     processedAt: text('processed_at'),
@@ -96,15 +116,50 @@ export const flows = sqliteTable(
     processedByClient: text('processed_by_client'),
     createdAt: createdAt(),
   },
-  (t) => [index('flows_project_idx').on(t.projectId, t.status)],
+  (t) => [
+    index('captures_project_idx').on(t.projectId, t.status),
+    index('captures_flow_idx').on(t.flowId),
+  ],
 )
 
-export const flowEvents = sqliteTable(
-  'flow_events',
+/** An admin asking a participant to capture a flow. ModCap shows the open ones. */
+export const captureRequests = sqliteTable(
+  'capture_requests',
   {
+    id: text('id').primaryKey(),
+    projectId: text('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
     flowId: text('flow_id')
       .notNull()
       .references(() => flows.id, { onDelete: 'cascade' }),
+    participantId: text('participant_id')
+      .notNull()
+      .references(() => participants.id, { onDelete: 'cascade' }),
+    note: text('note'),
+    status: text('status', {
+      enum: ['pending', 'in_progress', 'captured', 'declined', 'cancelled'],
+    })
+      .notNull()
+      .default('pending'),
+    /** The capture that answered it, once recording starts. */
+    captureId: text('capture_id').references(() => captures.id, { onDelete: 'set null' }),
+    requestedBy: text('requested_by').references(() => users.id, { onDelete: 'set null' }),
+    createdAt: createdAt(),
+    updatedAt: createdAt('updated_at'),
+  },
+  (t) => [
+    index('capture_requests_participant_idx').on(t.participantId, t.status),
+    index('capture_requests_flow_idx').on(t.flowId),
+  ],
+)
+
+export const captureEvents = sqliteTable(
+  'capture_events',
+  {
+    captureId: text('capture_id')
+      .notNull()
+      .references(() => captures.id, { onDelete: 'cascade' }),
     seq: integer('seq').notNull(),
     t: integer('t').notNull(),
     type: text('type').notNull(),
@@ -112,14 +167,14 @@ export const flowEvents = sqliteTable(
     payload: text('payload', { mode: 'json' }).notNull(),
   },
   (t) => [
-    uniqueIndex('flow_events_pk').on(t.flowId, t.seq),
-    index('flow_events_type_idx').on(t.flowId, t.type),
+    uniqueIndex('capture_events_pk').on(t.captureId, t.seq),
+    index('capture_events_type_idx').on(t.captureId, t.type),
   ],
 )
 
 export const blobs = sqliteTable('blobs', {
   id: text('id').primaryKey(),
-  flowId: text('flow_id').references(() => flows.id, { onDelete: 'cascade' }),
+  captureId: text('capture_id').references(() => captures.id, { onDelete: 'cascade' }),
   mime: text('mime').notNull(),
   bytes: integer('bytes').notNull(),
   /** Path relative to <dataDir>/blobs. */
@@ -135,7 +190,7 @@ export const findings = sqliteTable(
     projectId: text('project_id')
       .notNull()
       .references(() => projects.id, { onDelete: 'cascade' }),
-    flowId: text('flow_id').references(() => flows.id, { onDelete: 'cascade' }),
+    captureId: text('capture_id').references(() => captures.id, { onDelete: 'cascade' }),
     kind: text('kind').notNull(),
     title: text('title').notNull(),
     body: text('body'),
@@ -147,7 +202,7 @@ export const findings = sqliteTable(
     createdAt: createdAt(),
   },
   (t) => [
-    index('findings_flow_idx').on(t.flowId, t.kind),
+    index('findings_capture_idx').on(t.captureId, t.kind),
     index('findings_project_idx').on(t.projectId, t.kind),
   ],
 )
@@ -156,4 +211,6 @@ export type User = typeof users.$inferSelect
 export type Project = typeof projects.$inferSelect
 export type Participant = typeof participants.$inferSelect
 export type Flow = typeof flows.$inferSelect
+export type Capture = typeof captures.$inferSelect
+export type CaptureRequest = typeof captureRequests.$inferSelect
 export type Finding = typeof findings.$inferSelect

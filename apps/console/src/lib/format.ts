@@ -17,7 +17,7 @@ export function dateTime(iso: string | null | undefined): string {
   return `${d.toLocaleDateString(undefined, { year: 'numeric', month: '2-digit', day: '2-digit' })} ${d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}`
 }
 
-/** ms since flow start → m:ss.s */
+/** ms since the capture started → m:ss.s */
 export function offset(ms: number): string {
   const s = ms / 1000
   const m = Math.floor(s / 60)

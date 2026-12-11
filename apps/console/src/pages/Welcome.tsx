@@ -4,7 +4,7 @@
  *   record → process.
  *
  * The developer's AI comes first on purpose: it's the instant win, and it frames ModFactory
- * as a tool for *their* AI. The wizard comes back to the AI at the end to process the flow.
+ * as a tool for *their* AI. The wizard comes back to the AI at the end to process the capture.
  *
  * Steps are derived from server state (GET /api/onboarding) plus whether ModCap answers on
  * this page, so a refresh, or coming back tomorrow, resumes at the right step.
@@ -49,8 +49,9 @@ interface Onboarding {
   ai: { tokenId: string; name: string; lastUsedAt: string | null; client: string | null } | null
   project: { id: string; name: string; targetUrl: string | null } | null
   participant: Participant | null
-  latestFlow: {
+  latestCapture: {
     id: string
+    flowId: string
     status: string
     eventCount: number
     startedAt: string
@@ -179,7 +180,7 @@ export function WelcomePage() {
   if (onboarding.isPending || !info) return <Spinner />
   if (onboarding.error) return <ErrorText error={onboarding.error} />
 
-  const { ai, latestFlow } = onboarding.data
+  const { ai, latestCapture } = onboarding.data
   if (!aiDone) return <AiStep ai={ai} onDone={finishAi} />
   if (!project) return <ProjectStep />
   if (!participant) return <ParticipantStep projectId={project.id} />
@@ -187,9 +188,16 @@ export function WelcomePage() {
   if (!verified && !participant.linkedAt)
     return <VerifyStep info={info} version={modcap.version} onContinue={() => setVerified(true)} />
   if (!participant.linkedAt)
-    return <ConnectStep info={info} participant={participant} connect={modcap.connect} />
-  const recording = !latestFlow || latestFlow.status === 'capturing'
-  if (recording && !micDone && latestFlow?.status !== 'capturing')
+    return (
+      <ConnectStep
+        info={info}
+        participant={participant}
+        linked={!!modcap.linked}
+        connect={modcap.connect}
+      />
+    )
+  const recording = !latestCapture || latestCapture.status === 'capturing'
+  if (recording && !micDone && latestCapture?.status !== 'capturing')
     return <MicStep info={info} modcap={modcap} onDone={finishMic} />
   if (recording) return <RecordStep data={onboarding.data} micLabel={modcap.micLabel} />
   return <ProcessStep data={onboarding.data} />
@@ -315,7 +323,7 @@ function InstallStep({ info }: { info: Info }) {
     <WizardFrame
       step="Install"
       title="Install ModCap"
-      sub="ModCap is the Chrome extension that records the flow: clicks, pages, API calls and screenshots."
+      sub="ModCap is the Chrome extension that records the work: clicks, pages, API calls and screenshots."
       footer={<SkipLink />}
     >
       <div className="space-y-6">
@@ -392,7 +400,7 @@ function VerifyStep({
       <div className="space-y-6">
         <div className="flex items-center gap-4 rounded-xl border border-line bg-panel p-4">
           <div className="flex size-11 items-center justify-center rounded-full bg-emerald-400/10">
-            <Check className="size-5 text-emerald-400" />
+            <Check className="size-5 text-emerald-700 dark:text-emerald-400" />
           </div>
           <div>
             <div className="font-medium">ModCap {version}</div>
@@ -437,10 +445,13 @@ function VerifyStep({
 function ConnectStep({
   info,
   participant,
+  linked,
   connect,
 }: {
   info: Info
   participant: Participant
+  /** ModCap is already linked somewhere (another participant, or another ModFactory). */
+  linked: boolean
   connect: () => Promise<{ ok: true } | { ok: false; error: string }>
 }) {
   const [state, setState] = useState<{ busy: boolean; error: string | null }>({
@@ -468,7 +479,15 @@ function ConnectStep({
           </Row>
         </dl>
 
-        {state.error && <p className="text-sm text-red-400">{state.error}</p>}
+        {linked && (
+          <p className="text-sm text-muted">
+            ModCap is already connected. It connects to one ModFactory at a time, so connecting it
+            here replaces that connection. If you run another ModFactory on this computer, reconnect
+            ModCap from that one when you go back to it.
+          </p>
+        )}
+
+        {state.error && <p className="text-sm text-red-700 dark:text-red-400">{state.error}</p>}
 
         <Button
           className="w-full py-2.5"
@@ -792,7 +811,12 @@ function DeveloperCard({ ai }: { ai: Onboarding['ai'] }) {
           )}
         />
       </span>
-      <span className={cx('text-xs font-medium', active ? 'text-emerald-400' : 'text-muted')}>
+      <span
+        className={cx(
+          'text-xs font-medium',
+          active ? 'text-emerald-700 dark:text-emerald-400' : 'text-muted',
+        )}
+      >
         {active ? 'Connected' : seen ? 'Idle' : ''}
       </span>
     </div>
@@ -813,13 +837,13 @@ function PromptRow({ text }: { text: string }) {
 /* -------------------------------- 8. Record ------------------------------- */
 
 function RecordStep({ data, micLabel }: { data: Onboarding; micLabel?: string | null }) {
-  const { project, latestFlow } = data
+  const { project, latestCapture } = data
   const appUrl = project?.targetUrl
 
   return (
     <WizardFrame
       step="Record"
-      title="Record your first flow"
+      title="Record your first capture"
       sub="Do a real task the way you normally would, and talk out loud the whole time, like you're showing a new coworker."
       footer={<ConsoleLink projectId={project?.id} />}
     >
@@ -839,7 +863,8 @@ function RecordStep({ data, micLabel }: { data: Onboarding; micLabel?: string | 
             )}
           </span>
           <span>
-            Click the ModCap icon in Chrome's toolbar, then{' '}
+            Click the ModCap icon in Chrome's toolbar, name the task you're about to do (for example{' '}
+            <strong className="text-fg">Add customer</strong>), then click{' '}
             <strong className="text-fg">Start recording</strong>.
           </span>
           <span>
@@ -857,9 +882,9 @@ function RecordStep({ data, micLabel }: { data: Onboarding; micLabel?: string | 
           </span>
         </Steps>
 
-        {latestFlow?.status === 'capturing' ? (
+        {latestCapture?.status === 'capturing' ? (
           <Status tone="live">
-            Recording · <span className="font-mono">{latestFlow.eventCount}</span> events so far
+            Recording · <span className="font-mono">{latestCapture.eventCount}</span> events so far
           </Status>
         ) : (
           <Status tone="waiting">
@@ -877,10 +902,10 @@ function RecordStep({ data, micLabel }: { data: Onboarding; micLabel?: string | 
 function ProcessStep({ data }: { data: Onboarding }) {
   const navigate = useNavigate()
   useEffect(() => localStorage.removeItem(WELCOME_SKIPPED_KEY), [])
-  const { ai, project, latestFlow: flow } = data
-  if (!flow) return null
+  const { ai, project, latestCapture: capture } = data
+  if (!capture) return null
   const aiName = clientLabel(ai?.client)?.replace(/ [\d.]+$/, '') ?? 'your AI'
-  const processed = flow.status === 'processed'
+  const processed = capture.status === 'processed'
 
   return (
     <WizardFrame
@@ -889,13 +914,13 @@ function ProcessStep({ data }: { data: Onboarding }) {
       sub={
         processed
           ? 'Steps, use cases, business rules and pain points, all tied to the moments in the recording.'
-          : `Your flow is on the server. Go back to ${aiName} and ask it to process the flow. Watch this page while it works.`
+          : `Your capture is on the server. Go back to ${aiName} and ask it to process the capture. Watch this page while it works.`
       }
       footer={<ConsoleLink projectId={project?.id} />}
     >
       <div className="space-y-6">
         <Status tone="ok">
-          Flow captured · <span className="font-mono">{flow.eventCount}</span> events
+          Captured · <span className="font-mono">{capture.eventCount}</span> events
         </Status>
 
         {!ai?.lastUsedAt && (
@@ -907,10 +932,10 @@ function ProcessStep({ data }: { data: Onboarding }) {
 
         {!processed ? (
           <>
-            <PromptRow text="Process my latest ModFactory flow" />
-            {flow.status === 'processing' ? (
+            <PromptRow text="Process my latest ModFactory capture" />
+            {capture.status === 'processing' ? (
               <Status tone="busy">
-                {aiName} is processing · <span className="font-mono">{flow.findingCount}</span>{' '}
+                {aiName} is processing · <span className="font-mono">{capture.findingCount}</span>{' '}
                 findings so far
               </Status>
             ) : (
@@ -920,16 +945,16 @@ function ProcessStep({ data }: { data: Onboarding }) {
         ) : (
           <>
             <Status tone="ok">
-              Processed by {flow.processedByModel ?? aiName} ·{' '}
-              <span className="font-mono">{flow.findingCount}</span> findings
+              Processed by {capture.processedByModel ?? aiName} ·{' '}
+              <span className="font-mono">{capture.findingCount}</span> findings
             </Status>
             <div className="space-y-2">
               <div className="text-sm text-muted">Then keep going. Ask {aiName}:</div>
-              <PromptRow text="What were the biggest pain points in that flow?" />
+              <PromptRow text="What were the biggest pain points in that capture?" />
               <PromptRow text="Which API calls were slow?" />
               <PromptRow text="Write a spec for a modern version of this flow" />
             </div>
-            <Button className="w-full py-2.5" onClick={() => navigate(`/flows/${flow.id}`)}>
+            <Button className="w-full py-2.5" onClick={() => navigate(`/captures/${capture.id}`)}>
               See what your AI found <ArrowRight className="size-4" />
             </Button>
           </>

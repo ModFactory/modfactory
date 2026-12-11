@@ -1,4 +1,17 @@
 /** How to add ModFactory's MCP server to each AI client. Shared by the wizard and Connect your AI. */
+import { DEFAULT_PORT } from '@modfactory/shared'
+
+/**
+ * The name AI clients know this server by: `modfactory`, or `modfactory-6640` for an install on
+ * another port, so a second install on this machine doesn't replace the first one's entry.
+ */
+export function mcpServerName(mcpUrl: string): string {
+  const { port } = new URL(mcpUrl)
+  return !port || Number(port) === DEFAULT_PORT ? 'modfactory' : `modfactory-${port}`
+}
+
+/** The environment variable Codex reads the token from: MODFACTORY_TOKEN, MODFACTORY_6640_TOKEN. */
+const tokenEnvVar = (url: string) => `${mcpServerName(url).toUpperCase().replace(/-/g, '_')}_TOKEN`
 
 export type AiClient = {
   id: string
@@ -24,15 +37,17 @@ export const AI_CLIENTS: AiClient[] = [
     launched:
       "The last line opens Claude Code and says hello for you. When it asks to use ModFactory's hello tool, choose Yes.",
     note: 'Added for your user, so it works in every project. The token stays in ~/.claude.json, never in a repo.',
-    snippet: (url, token, launch) =>
-      [
+    snippet: (url, token, launch) => {
+      const name = mcpServerName(url)
+      return [
         // Remove any earlier entry first, so re-running after a reset or a new token just works.
-        'claude mcp remove -s local modfactory 2>/dev/null',
-        'claude mcp remove -s user modfactory 2>/dev/null',
+        `claude mcp remove -s local ${name} 2>/dev/null`,
+        `claude mcp remove -s user ${name} 2>/dev/null`,
         // User scope: local (the default) only applies in the folder where you ran it.
-        `claude mcp add -s user -t http modfactory ${url} -H "Authorization: Bearer ${token}"`,
+        `claude mcp add -s user -t http ${name} ${url} -H "Authorization: Bearer ${token}"`,
         ...(launch ? [`claude "${launch}"`] : []),
-      ].join('\n'),
+      ].join('\n')
+    },
   },
   {
     id: 'json',
@@ -44,7 +59,11 @@ export const AI_CLIENTS: AiClient[] = [
       JSON.stringify(
         {
           mcpServers: {
-            modfactory: { type: 'http', url, headers: { Authorization: `Bearer ${token}` } },
+            [mcpServerName(url)]: {
+              type: 'http',
+              url,
+              headers: { Authorization: `Bearer ${token}` },
+            },
           },
         },
         null,
@@ -56,9 +75,9 @@ export const AI_CLIENTS: AiClient[] = [
     label: 'Codex',
     restart: 'Start a new Codex session, then ask:',
     file: '~/.codex/config.toml',
-    note: `Then export MODFACTORY_TOKEN in your shell. Codex's MCP config keys change between releases, so check them against the current Codex docs.`,
+    note: `Then export the token variable in your shell. Codex's MCP config keys change between releases, so check them against the current Codex docs.`,
     snippet: (url, token) =>
-      `[mcp_servers.modfactory]\nurl = "${url}"\nbearer_token_env_var = "MODFACTORY_TOKEN"\n\n# export MODFACTORY_TOKEN=${token}`,
+      `[mcp_servers.${mcpServerName(url)}]\nurl = "${url}"\nbearer_token_env_var = "${tokenEnvVar(url)}"\n\n# export ${tokenEnvVar(url)}=${token}`,
   },
   {
     id: 'vscode',
@@ -71,7 +90,11 @@ export const AI_CLIENTS: AiClient[] = [
       JSON.stringify(
         {
           servers: {
-            modfactory: { type: 'http', url, headers: { Authorization: `Bearer ${token}` } },
+            [mcpServerName(url)]: {
+              type: 'http',
+              url,
+              headers: { Authorization: `Bearer ${token}` },
+            },
           },
         },
         null,

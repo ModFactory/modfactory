@@ -18,8 +18,8 @@ function modcapDir(): string | undefined {
   // src/lib (dev) and dist (build) both sit under apps/server.
   const candidates = [
     config.modcapDir,
-    path.resolve(here, '../../../modcap/.output'),
-    path.resolve(here, '../../modcap/.output'),
+    path.resolve(here, '../../../modcap/dist'),
+    path.resolve(here, '../../modcap/dist'),
   ]
   return candidates.find((d): d is string => !!d && fs.existsSync(d))
 }

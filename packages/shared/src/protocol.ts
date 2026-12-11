@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { CaptureEvent } from './capture.ts'
+import { CaptureEvent, RequestStatus } from './capture.ts'
 
 /* ------------------------------------------------------------------ */
 /* ModCap <-> server (REST, /api/ext/*)                                */
@@ -19,15 +19,55 @@ export const ExtLinkResponse = z.object({
 })
 export type ExtLinkResponse = z.infer<typeof ExtLinkResponse>
 
-export const ExtStartFlowRequest = z.object({
-  title: z.string().max(200).optional(),
-  startUrl: z.string().optional(),
-  startedAt: z.iso.datetime().optional(),
+/** The flows of the participant's project, for ModCap's flow picker. */
+export const ExtFlow = z.object({
+  id: z.string(),
+  name: z.string(),
+  description: z.string().nullable(),
 })
-export type ExtStartFlowRequest = z.infer<typeof ExtStartFlowRequest>
+export type ExtFlow = z.infer<typeof ExtFlow>
 
-export const ExtStartFlowResponse = z.object({ flowId: z.string() })
-export type ExtStartFlowResponse = z.infer<typeof ExtStartFlowResponse>
+export const ExtFlowsResponse = z.object({ flows: z.array(ExtFlow) })
+export type ExtFlowsResponse = z.infer<typeof ExtFlowsResponse>
+
+/** A capture request, as ModCap shows it to the participant. */
+export const ExtRequest = z.object({
+  id: z.string(),
+  flow: ExtFlow,
+  /** What the admin wrote when asking, e.g. "Start from the Customers screen". */
+  note: z.string().nullable(),
+  status: RequestStatus,
+  requestedBy: z.string().nullable(),
+  createdAt: z.string(),
+})
+export type ExtRequest = z.infer<typeof ExtRequest>
+
+/** The participant's open requests (pending or in progress), oldest first. */
+export const ExtRequestsResponse = z.object({ requests: z.array(ExtRequest) })
+export type ExtRequestsResponse = z.infer<typeof ExtRequestsResponse>
+
+/**
+ * Start capturing. Say which flow it is: answer a request (requestId), pick a flow
+ * (flowId), or name a new one (flowName).
+ */
+export const ExtStartCaptureRequest = z
+  .object({
+    requestId: z.string().optional(),
+    flowId: z.string().optional(),
+    flowName: z.string().trim().min(1).max(200).optional(),
+    startUrl: z.string().optional(),
+    startedAt: z.iso.datetime().optional(),
+  })
+  .refine((b) => b.requestId || b.flowId || b.flowName, {
+    message: 'Say which flow this capture is for: requestId, flowId or flowName.',
+  })
+export type ExtStartCaptureRequest = z.infer<typeof ExtStartCaptureRequest>
+
+export const ExtStartCaptureResponse = z.object({
+  captureId: z.string(),
+  flow: z.object({ id: z.string(), name: z.string() }),
+})
+export type ExtStartCaptureResponse = z.infer<typeof ExtStartCaptureResponse>
 
 export const ExtAppendEventsRequest = z.object({
   /** Client-side sequence of the first event in this batch, for idempotent retries. */
@@ -36,18 +76,33 @@ export const ExtAppendEventsRequest = z.object({
 })
 export type ExtAppendEventsRequest = z.infer<typeof ExtAppendEventsRequest>
 
-export const ExtStopFlowRequest = z.object({
+export const ExtStopCaptureRequest = z.object({
   endedAt: z.iso.datetime().optional(),
   totalEvents: z.number().int().nonnegative().optional(),
 })
-export type ExtStopFlowRequest = z.infer<typeof ExtStopFlowRequest>
+export type ExtStopCaptureRequest = z.infer<typeof ExtStopCaptureRequest>
+
+/**
+ * Legacy (ModCap 0.2 and earlier): POST /api/ext/flows started a recording, then called a
+ * "flow". The server still accepts it and files the capture under a new flow of its own.
+ */
+export const LegacyExtStartFlowRequest = z.object({
+  title: z.string().max(200).optional(),
+  startUrl: z.string().optional(),
+  startedAt: z.iso.datetime().optional(),
+})
+export type LegacyExtStartFlowRequest = z.infer<typeof LegacyExtStartFlowRequest>
+
+/** Legacy: `flowId` is the capture's id. */
+export const LegacyExtStartFlowResponse = z.object({ flowId: z.string() })
+export type LegacyExtStartFlowResponse = z.infer<typeof LegacyExtStartFlowResponse>
 
 /**
  * One clip of narration: 16 kHz mono 16-bit PCM WAV, base64. ModCap cuts clips at
  * pauses, so sentences aren't split; the server stores the clip and transcribes it.
  */
 export const ExtAudioRequest = z.object({
-  /** Start of the clip, ms since the flow started. */
+  /** Start of the clip, ms since the capture started. */
   t: z.number().int().nonnegative(),
   durationMs: z.number().int().positive().max(120_000),
   wav: z.string().max(8_000_000),
@@ -56,7 +111,7 @@ export type ExtAudioRequest = z.infer<typeof ExtAudioRequest>
 
 export const ExtAudioResponse = z.object({
   blobId: z.string(),
-  /** Transcribed segments, already shifted onto the flow timeline. */
+  /** Transcribed segments, already shifted onto the capture's timeline. */
   segments: z.array(z.object({ t: z.number().int(), tEnd: z.number().int(), text: z.string() })),
   transcription: z.enum(['ok', 'off', 'failed']),
 })
@@ -124,9 +179,30 @@ export type PageMessage =
 
 export type LiveEvent =
   | { type: 'participant.linked'; projectId: string; participantId: string }
-  | { type: 'flow.created'; projectId: string; flowId: string }
-  | { type: 'flow.updated'; projectId: string; flowId: string; status: string }
-  | { type: 'flow.events'; projectId: string; flowId: string; count: number }
-  | { type: 'finding.created'; projectId: string; flowId: string; findingId: string; kind: string }
+  | { type: 'flow.changed'; projectId: string; flowId: string }
+  | { type: 'capture.created'; projectId: string; flowId: string; captureId: string }
+  | {
+      type: 'capture.updated'
+      projectId: string
+      flowId: string
+      captureId: string
+      status: string
+    }
+  | { type: 'capture.events'; projectId: string; captureId: string; count: number }
+  | {
+      type: 'request.changed'
+      projectId: string
+      flowId: string
+      participantId: string
+      requestId: string
+      status: string
+    }
+  | {
+      type: 'finding.created'
+      projectId: string
+      captureId: string
+      findingId: string
+      kind: string
+    }
   /** A developer's AI called the MCP server. Throttled per token. */
   | { type: 'ai.seen'; userId: string; tokenId: string; client: string | null; at: string }

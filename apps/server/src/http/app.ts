@@ -9,6 +9,7 @@ import { config } from '../config.ts'
 import { DomainError } from '../domain.ts'
 import { findModcapBuild } from '../lib/modcap.ts'
 import { mcp } from '../mcp/route.ts'
+import { VERSION } from '../version.ts'
 import { api } from './api.ts'
 import { connect } from './connect.ts'
 import { ext } from './ext.ts'
@@ -35,7 +36,10 @@ export function createApp() {
     return c.json({ error: 'Internal error' }, 500)
   })
 
-  app.get('/healthz', (c) => c.json({ ok: true }))
+  // npm start (scripts/launch.mjs) reads this to recognize a ModFactory already on its port.
+  app.get('/healthz', (c) =>
+    c.json({ ok: true, app: 'modfactory', version: VERSION, instance: config.instanceId }),
+  )
   app.route('/api/ext', ext)
   app.route('/api', api)
   app.route('/mcp', mcp)

@@ -28,7 +28,7 @@ const post = (body: unknown, headers: Record<string, string> = {}) => ({
 
 let cookie = ''
 let token = ''
-let flowId = ''
+let captureId = ''
 
 async function call(name: string, args: Record<string, unknown>) {
   const res = await app.request(
@@ -46,7 +46,7 @@ async function call(name: string, args: Record<string, unknown>) {
 }
 
 const save = (args: Record<string, unknown>) =>
-  call('save_diagram', { flowId, model: 'Test Model', title: 'Test', ...args })
+  call('save_diagram', { captureId, model: 'Test Model', title: 'Test', ...args })
 
 /** Elements linking every node/task/message to event #0, so a test can focus on one rule. */
 async function linkAll(mermaid: string) {
@@ -93,21 +93,21 @@ beforeAll(async () => {
   const actor = { userId: 'usr_test', displayName: 'Test Admin' }
   const project = domain.createProject({ name: 'Club admin' }, actor)
   const participant = domain.createParticipant(project.id, { name: 'Alex', role: 'Club admin' })
-  flowId = domain.startFlow(participant, {})
-  domain.appendEvents(flowId, 0, DEMO_EVENTS)
-  domain.stopFlow(flowId)
+  captureId = domain.startCapture(participant, { flowName: 'Move a player' }).captureId
+  domain.appendEvents(captureId, 0, DEMO_EVENTS)
+  domain.stopCapture(captureId)
 })
 
 describe('diagrams over MCP', () => {
   it('hands out the editable instructions with processing and with start_diagrams', async () => {
     const md = fs.readFileSync(instructionsFile, 'utf8')
-    const started = await call('start_processing', { flowId })
+    const started = await call('start_processing', { captureId })
     expect(started.isError).toBe(false)
     if (started.isError) return
     expect(started.data.instructions).toContain('**Diagrams** (save_diagram)')
     expect(started.data.diagramInstructions).toBe(md)
 
-    const diagrams = await call('start_diagrams', { flowId, diagramTypes: ['api_sequence'] })
+    const diagrams = await call('start_diagrams', { captureId, diagramTypes: ['api_sequence'] })
     if (diagrams.isError) throw new Error(diagrams.text)
     expect(diagrams.data.instructions).toBe(md)
     expect(diagrams.data.make).toEqual([{ diagramType: 'api_sequence', label: 'API sequence' }])
@@ -124,7 +124,7 @@ describe('diagrams over MCP', () => {
     const v1 = await save({ diagramType: 'user_journey', mermaid: JOURNEY, elements })
     if (v1.isError) throw new Error(v1.text)
     expect(v1.data).toMatchObject({ diagramType: 'user_journey', version: 1 })
-    expect(v1.data.view).toContain(`/flows/${flowId}#diagrams`)
+    expect(v1.data.view).toContain(`/captures/${captureId}#diagrams`)
 
     // Fenced source is accepted and stored bare.
     const v2 = await save({
@@ -135,8 +135,10 @@ describe('diagrams over MCP', () => {
     if (v2.isError) throw new Error(v2.text)
     expect(v2.data.version).toBe(2)
 
-    const flow = await (await app.request(`/api/flows/${flowId}`, { headers: { cookie } })).json()
-    const saved = flow.findings.filter((f: { kind: string }) => f.kind === 'diagram')
+    const capture = await (
+      await app.request(`/api/captures/${captureId}`, { headers: { cookie } })
+    ).json()
+    const saved = capture.findings.filter((f: { kind: string }) => f.kind === 'diagram')
     expect(saved).toHaveLength(2)
     expect(saved[1].data).toMatchObject({
       diagramType: 'user_journey',
@@ -146,7 +148,7 @@ describe('diagrams over MCP', () => {
     expect(saved[1].eventRefs).toEqual([2, 3, 4, 5, 6, 14, 26, 28])
     expect(saved[1].createdByModel).toBe('Test Model')
 
-    const again = await call('start_diagrams', { flowId })
+    const again = await call('start_diagrams', { captureId })
     if (again.isError) throw new Error(again.text)
     expect(again.data.existingVersions.map((v: { version: number }) => v.version)).toEqual([1, 2])
   })
@@ -187,7 +189,7 @@ describe('diagrams over MCP', () => {
     expect(res.text).toContain('these 3 problems')
     expect(res.text).toContain('Missing: Node N2 ("Edit player")')
     expect(res.text).toContain('elements has "N9", which is not a node id')
-    expect(res.text).toContain('#999, which is not an event in this flow')
+    expect(res.text).toContain('#999, which is not an event in this capture')
   })
 
   it('makes repeated sequence messages unique, so each links to its own events', async () => {
@@ -220,8 +222,8 @@ describe('diagrams over MCP', () => {
     expect(res.text).toContain('Line 4 contains a record id in a URL path ("/4471")')
     expect(res.text).toContain('a query string with real values ("?q=Avery")')
     expect(res.text).toContain('an email address')
-    expect(res.text).toContain('Line 3 contains "Jordan Avery", a real value from this session')
-    expect(res.text).toContain('"Under 12s Blue", a real value from this session')
+    expect(res.text).toContain('Line 3 contains "Jordan Avery", a real value from this capture')
+    expect(res.text).toContain('"Under 12s Blue", a real value from this capture')
   })
 
   it('allows field names, endpoints, status codes and timings', async () => {

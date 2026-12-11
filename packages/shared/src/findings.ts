@@ -1,8 +1,8 @@
 import { z } from 'zod'
 
 /**
- * Findings are what a developer's AI writes back after processing a flow.
- * Each kind has its own MCP tool and input schema, so every processed flow
+ * Findings are what a developer's AI writes back after processing a capture.
+ * Each kind has its own MCP tool and input schema, so every processed capture
  * has the same shape no matter which model did the work.
  */
 
@@ -13,7 +13,7 @@ export const EventRefs = z
   .describe('Sequence numbers (seq) of the capture events this finding is about.')
 
 export const StepData = z.object({
-  order: z.number().int().nonnegative().describe('Position of this step in the flow, from 1.'),
+  order: z.number().int().nonnegative().describe('Position of this step in the capture, from 1.'),
   action: z.string().describe('What the user did, e.g. "Opens the Customers folder in the tree".'),
   screen: z.string().optional().describe('Screen or page name where it happened.'),
 })
@@ -72,7 +72,7 @@ export const ArtifactData = z.object({
 })
 
 /**
- * Diagrams: three Mermaid snippets per flow, made by the developer's AI and pasted
+ * Diagrams: three Mermaid snippets per capture, made by the developer's AI and pasted
  * into GitHub, Jira, Confluence or Notion. Each save is a new version; old ones stay.
  */
 export const DIAGRAM_TYPES = {
@@ -104,7 +104,7 @@ export const DiagramData = z.object({
   diagramType: DiagramType,
   mermaid: z.string().min(1).max(50_000).describe('Mermaid source, without ``` fences.'),
   elements: z.array(DiagramElement).min(1).max(500),
-  /** Set by the server: 1 for the first diagram of this type on this flow, then 2, 3... */
+  /** Set by the server: 1 for the first diagram of this type on this capture, then 2, 3... */
   version: z.number().int().positive().default(1),
 })
 

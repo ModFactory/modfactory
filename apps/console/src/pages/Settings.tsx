@@ -20,6 +20,7 @@ interface Storage {
   projects: number
   participants: number
   flows: number
+  captures: number
   findings: number
   users: number
 }
@@ -72,7 +73,7 @@ export function SettingsPage() {
         <Card className="border-red-500/40">
           <CardHeader
             title={
-              <span className="flex items-center gap-2 text-red-400">
+              <span className="flex items-center gap-2 text-red-700 dark:text-red-400">
                 <AlertTriangle className="size-4" /> Danger zone
               </span>
             }
@@ -87,9 +88,9 @@ export function SettingsPage() {
                 description={
                   <>
                     Deletes {plural(s.projects, 'project')}, {plural(s.participants, 'participant')}
-                    , {plural(s.flows, 'flow')}, {plural(s.findings, 'finding')} and every
-                    screenshot. Accounts and AI tokens stay. Linked ModCap extensions will need a
-                    new code.
+                    , {plural(s.flows, 'flow')}, {plural(s.captures, 'capture')},{' '}
+                    {plural(s.findings, 'finding')} and every screenshot. Accounts and AI tokens
+                    stay. Linked ModCap extensions will need a new code.
                   </>
                 }
                 button="Delete project data…"
@@ -154,12 +155,16 @@ function DangerAction({
         <div className="space-y-1">
           <div className="text-sm font-medium">{title}</div>
           <p className="text-sm text-muted">{description}</p>
-          {done && <p className="text-sm text-emerald-400">Done. All project data was deleted.</p>}
+          {done && (
+            <p className="text-sm text-emerald-700 dark:text-emerald-400">
+              Done. All project data was deleted.
+            </p>
+          )}
         </div>
         {!open && (
           <Button
             variant="outline"
-            className="shrink-0 border-red-500/40 text-red-400 hover:border-red-500"
+            className="shrink-0 border-red-500/40 text-red-700 dark:text-red-400 hover:border-red-500"
             onClick={() => {
               setOpen(true)
               setDone(false)

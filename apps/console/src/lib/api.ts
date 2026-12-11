@@ -1,4 +1,4 @@
-import type { FindingKind, FlowStatus } from '@modfactory/shared'
+import type { CaptureStatus, FindingKind, RequestStatus } from '@modfactory/shared'
 
 export class ApiError extends Error {
   constructor(
@@ -30,6 +30,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 export const api = {
   get: <T>(path: string) => request<T>('GET', path),
   post: <T>(path: string, body: unknown = {}) => request<T>('POST', path, body),
+  patch: <T>(path: string, body: unknown) => request<T>('PATCH', path, body),
   del: <T>(path: string) => request<T>('DELETE', path),
 }
 
@@ -69,6 +70,7 @@ export interface Project {
   description: string | null
   createdAt: string
   flowCount?: number
+  captureCount?: number
 }
 
 export interface Participant {
@@ -82,12 +84,39 @@ export interface Participant {
   createdAt: string
 }
 
+/** A named business task, e.g. "Add Customer", with how far along its captures are. */
 export interface FlowSummary {
   id: string
   projectId: string
   projectName: string
+  name: string
+  description: string | null
+  createdAt: string
+  captureCount: number
+  processedCount: number
+  unprocessedCount: number
+  openRequestCount: number
+  lastCapturedAt: string | null
+}
+
+export interface Flow {
+  id: string
+  projectId: string
+  name: string
+  description: string | null
+  createdAt: string
+  project: { id: string; name: string; targetUrl: string | null }
+}
+
+/** One participant's recording of a flow. */
+export interface CaptureSummary {
+  id: string
+  projectId: string
+  projectName: string
+  flowId: string
+  flowName: string
   title: string | null
-  status: FlowStatus
+  status: CaptureStatus
   eventCount: number
   startedAt: string
   endedAt: string | null
@@ -98,13 +127,14 @@ export interface FlowSummary {
   participantRole: string | null
 }
 
-export interface Flow {
+export interface Capture {
   id: string
   projectId: string
+  flowId: string
   participantId: string
   title: string | null
   summary: string | null
-  status: FlowStatus
+  status: CaptureStatus
   startUrl: string | null
   eventCount: number
   startedAt: string
@@ -112,15 +142,35 @@ export interface Flow {
   processedAt: string | null
   processedByModel: string | null
   processedByClient: string | null
+  flow: { id: string; name: string; description: string | null }
   participant: { id: string; name: string; role: string | null }
   project: { id: string; name: string; targetUrl: string | null }
   processedBy: { id: string; displayName: string | null; username: string } | null
+  /** The capture request it answered, if any. */
+  request: { id: string; note: string | null } | null
+}
+
+/** An admin asking a participant to capture a flow. */
+export interface CaptureRequest {
+  id: string
+  projectId: string
+  flowId: string
+  flowName: string
+  participantId: string
+  participantName: string
+  participantRole: string | null
+  note: string | null
+  status: RequestStatus
+  captureId: string | null
+  requestedBy: string | null
+  createdAt: string
+  updatedAt: string
 }
 
 export interface Finding {
   id: string
   projectId: string
-  flowId: string | null
+  captureId: string | null
   kind: FindingKind
   title: string
   body: string | null
@@ -131,7 +181,8 @@ export interface Finding {
   createdAt: string
 }
 
-export interface FlowEvent {
+/** One event on a capture's timeline. */
+export interface TimelineEvent {
   seq: number
   t: number
   type: string

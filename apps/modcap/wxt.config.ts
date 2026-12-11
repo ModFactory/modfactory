@@ -4,18 +4,21 @@ export default defineConfig({
   manifest: {
     name: 'ModCap',
     description:
-      "Record how people really use your legacy web app, with their narration, and send it to your team's ModFactory server.",
-    version: '0.2.2',
+      'Record real workflows in legacy web apps: clicks, screens, API calls and narration in sync, ready for your AI to turn into specs.',
+    version: '0.3.0',
     homepage_url: 'https://modfactory.dev',
     // runtime.getContexts (offscreen recorder check) needs Chrome 116.
     minimum_chrome_version: '116',
     // Each one is justified for Chrome Web Store review in store/listing.md: keep that in step.
     // tabs/activeTab are not needed: <all_urls> already gives tab URLs and captureVisibleTab.
-    permissions: ['storage', 'scripting', 'offscreen'],
+    // alarms: check for new capture requests every minute. Shows no install warning.
+    permissions: ['storage', 'scripting', 'offscreen', 'alarms'],
     host_permissions: ['<all_urls>'],
     action: { default_title: 'ModCap' },
     icons: { 16: 'icon/16.png', 32: 'icon/32.png', 48: 'icon/48.png', 128: 'icon/128.png' },
   },
+  // Not .output (WXT's default): a dot folder is hidden in file pickers, e.g. the store upload.
+  outDir: 'dist',
   webExt: { disabled: true },
   // The server looks for this name to offer the download in the setup wizard.
   zip: { artifactTemplate: 'modcap-{{version}}-{{browser}}.zip' },

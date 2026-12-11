@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Capture request · ModCap</title>
+  </head>
+  <body>
+    <main>
+      <header>
+        <img src="/icon/48.png" alt="" />
+        <h1>You've been asked to capture</h1>
+      </header>
+      <p style="margin-top: 0">Your ModFactory admin would like a recording of how you do this task.</p>
+      <ol class="guide">
+        <li><span>In your browser, open the app and go to where the task starts.</span></li>
+        <li><span>Click <strong>Start recording</strong>, then do the task and <strong>talk out loud</strong> as you go.</span></li>
+        <li><span>When you're finished, click <strong>Stop recording</strong> on the red bar at the bottom of the page.</span></li>
+      </ol>
+      <div id="list"></div>
+      <p class="muted small" id="empty" hidden>No open requests now. Your admin may have cancelled it.</p>
+      <p class="error" id="error" hidden></p>
+      <button id="later" type="button" class="secondary">Later</button>
+      <p class="muted small" style="text-align: center">
+        Start any time from the ModCap icon in Chrome's toolbar. The red number on it is how many captures you've been asked for.
+      </p>
+    </main>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

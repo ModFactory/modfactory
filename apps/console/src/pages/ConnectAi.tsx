@@ -82,7 +82,9 @@ export function ConnectAi() {
                 <CodeBlock code={active.snippet(mcpUrl, token)} />
                 {active.note && <p className="text-xs text-muted">{active.note}</p>}
                 {!fresh && (
-                  <p className="text-xs text-amber-300/80">Create a token above to fill it in.</p>
+                  <p className="text-xs text-amber-700/80 dark:text-amber-300/80">
+                    Create a token above to fill it in.
+                  </p>
                 )}
               </div>
             )}
@@ -92,7 +94,7 @@ export function ConnectAi() {
             <div className="mb-2 font-medium">4. Try it</div>
             <p className="text-muted">
               In your AI client, ask <span className="font-mono text-fg">show flows</span>, then{' '}
-              <span className="font-mono text-fg">process the latest flow</span>.
+              <span className="font-mono text-fg">process the latest capture</span>.
             </p>
           </Card>
         </div>
@@ -138,7 +140,9 @@ function NewToken({ fresh, onCreated }: { fresh: string | null; onCreated: (t: s
         <ErrorText error={create.error} />
         {fresh && (
           <div className="space-y-2 rounded-lg border border-emerald-500/30 bg-emerald-500/5 p-3">
-            <div className="text-xs text-emerald-300">Copy it now. You won't see it again.</div>
+            <div className="text-xs text-emerald-700 dark:text-emerald-300">
+              Copy it now. You won't see it again.
+            </div>
             <div className="flex items-center gap-2">
               <code className="flex-1 truncate font-mono text-xs">{fresh}</code>
               <CopyButton text={fresh} />

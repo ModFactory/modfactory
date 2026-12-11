@@ -4,9 +4,11 @@ import { useEffect } from 'react'
 
 const EVENT_TYPES: LiveEvent['type'][] = [
   'participant.linked',
-  'flow.created',
-  'flow.updated',
-  'flow.events',
+  'flow.changed',
+  'capture.created',
+  'capture.updated',
+  'capture.events',
+  'request.changed',
   'finding.created',
   'ai.seen',
 ]
@@ -28,10 +30,11 @@ export function useLiveUpdates() {
       }
       qc.invalidateQueries({ queryKey: ['projects'] })
       qc.invalidateQueries({ queryKey: ['project', event.projectId] })
-      if ('flowId' in event) {
-        qc.invalidateQueries({ queryKey: ['flow', event.flowId] })
-        if (event.type === 'flow.events')
-          qc.invalidateQueries({ queryKey: ['flow-events', event.flowId] })
+      if ('flowId' in event) qc.invalidateQueries({ queryKey: ['flow', event.flowId] })
+      if ('captureId' in event) {
+        qc.invalidateQueries({ queryKey: ['capture', event.captureId] })
+        if (event.type === 'capture.events')
+          qc.invalidateQueries({ queryKey: ['capture-events', event.captureId] })
       }
     }
     for (const t of EVENT_TYPES) es.addEventListener(t, onEvent)

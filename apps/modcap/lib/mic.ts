@@ -1,5 +1,5 @@
 /**
- * Narration: ModCap records the participant's voice while a flow is captured, so their AI
+ * Narration: ModCap records the participant's voice while a capture is recorded, so their AI
  * hears why they do things, not only what they click.
  *
  * Chrome only lets an extension use the mic after the user allows it on a visible extension
@@ -10,7 +10,7 @@
 import type { MicStatus } from '@modfactory/shared'
 
 export interface MicSettings {
-  /** Record narration during flows. */
+  /** Record narration during captures. */
   enabled: boolean
   /** 'default' follows the system's default input device. */
   deviceId: string
@@ -73,7 +73,7 @@ export async function openMicSetup() {
 export const SAMPLE_RATE = 16_000
 
 export interface Clip {
-  /** ms since the flow started */
+  /** ms since the capture started */
   t: number
   durationMs: number
   /** 16 kHz mono 16-bit WAV, base64 */

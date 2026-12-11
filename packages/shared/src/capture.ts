@@ -2,7 +2,7 @@ import { z } from 'zod'
 
 /**
  * Everything ModCap records lands on one timeline as a CaptureEvent.
- * `t` is milliseconds since the flow started, so events from different
+ * `t` is milliseconds since the capture started, so events from different
  * sources (DOM, network, mic) line up.
  */
 
@@ -58,7 +58,7 @@ export const TranscriptEvent = z.object({
   ...base,
   type: z.literal('transcript'),
   text: z.string(),
-  /** End of the utterance, ms since flow start. */
+  /** End of the utterance, ms since the capture started. */
   tEnd: z.number().int().nonnegative().optional(),
   confidence: z.number().min(0).max(1).optional(),
 })
@@ -100,5 +100,16 @@ export const CaptureEvent = z.discriminatedUnion('type', [
 export type CaptureEvent = z.infer<typeof CaptureEvent>
 export type CaptureEventType = CaptureEvent['type']
 
-export const FlowStatus = z.enum(['capturing', 'unprocessed', 'processing', 'processed'])
-export type FlowStatus = z.infer<typeof FlowStatus>
+export const CaptureStatus = z.enum(['capturing', 'unprocessed', 'processing', 'processed'])
+export type CaptureStatus = z.infer<typeof CaptureStatus>
+
+/**
+ * A capture request: an admin asking a participant to capture a flow.
+ * pending → in_progress (recording started) → captured; or declined by the participant,
+ * or cancelled by an admin.
+ */
+export const RequestStatus = z.enum(['pending', 'in_progress', 'captured', 'declined', 'cancelled'])
+export type RequestStatus = z.infer<typeof RequestStatus>
+
+/** Requests still waiting on the participant. ModCap's badge counts these. */
+export const OPEN_REQUEST_STATUSES = ['pending', 'in_progress'] as const satisfies RequestStatus[]

@@ -25,7 +25,12 @@ export const ID_PREFIX = {
   token: 'tok',
   project: 'prj',
   participant: 'ptc',
+  /** A named business task, e.g. "Add Customer". */
   flow: 'flw',
+  /** One participant's recording of a flow. */
+  capture: 'cap',
+  /** An admin asking a participant to capture a flow. */
+  request: 'req',
   event: 'evt',
   finding: 'fnd',
   blob: 'blb',

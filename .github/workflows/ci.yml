@@ -27,5 +27,5 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: modcap-chrome-mv3
-          path: apps/modcap/.output/chrome-mv3
+          path: apps/modcap/dist/chrome-mv3
           if-no-files-found: ignore

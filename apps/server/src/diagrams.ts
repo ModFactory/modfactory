@@ -1,5 +1,5 @@
 /**
- * Diagram rules, shared by every door that saves or lists flow diagrams.
+ * Diagram rules, shared by every door that saves or lists a capture's diagrams.
  *
  * The developer's AI writes the Mermaid; ModFactory checks it before storing a version:
  * it must parse, every element must link to capture events, it must carry no captured
@@ -14,13 +14,13 @@ import {
 } from '@modfactory/shared'
 import { and, asc, eq, inArray, sql } from 'drizzle-orm'
 import { db, schema } from './db/index.ts'
-import { type Actor, addFinding, DomainError, getFlow } from './domain.ts'
+import { type Actor, addFinding, DomainError, getCapture } from './domain.ts'
 import { analyzeMermaid, type MermaidModel } from './lib/mermaid.ts'
 
-const { flowEvents, findings } = schema
+const { captureEvents, findings } = schema
 
 export interface DiagramInput {
-  flowId: string
+  captureId: string
   diagramType: DiagramType
   title: string
   body?: string
@@ -30,15 +30,15 @@ export interface DiagramInput {
 }
 
 export async function saveDiagram(input: DiagramInput, actor: Actor) {
-  const flow = getFlow(input.flowId)
-  if (flow.status === 'capturing')
-    throw new DomainError('Flow is still being captured. Try again when it stops.', 409)
+  const capture = getCapture(input.captureId)
+  if (capture.status === 'capturing')
+    throw new DomainError('This capture is still recording. Try again when it stops.', 409)
   const mermaid = stripFences(input.mermaid)
-  const problems = await checkDiagram(flow.id, { ...input, mermaid })
+  const problems = await checkDiagram(capture.id, { ...input, mermaid })
   if (problems.length) throw new DomainError(formatProblems(problems))
 
   // No await between reading the latest version and inserting, so versions can't collide.
-  const version = latestVersion(flow.id, input.diagramType) + 1
+  const version = latestVersion(capture.id, input.diagramType) + 1
   const data: FindingData<'diagram'> = {
     diagramType: input.diagramType,
     mermaid,
@@ -47,7 +47,7 @@ export async function saveDiagram(input: DiagramInput, actor: Actor) {
   }
   const id = addFinding(
     {
-      flowId: flow.id,
+      captureId: capture.id,
       kind: 'diagram',
       title: input.title,
       body: input.body,
@@ -60,8 +60,8 @@ export async function saveDiagram(input: DiagramInput, actor: Actor) {
   return { id, version }
 }
 
-/** Every saved version of a flow's diagrams, oldest first, without their source. */
-export function listDiagramVersions(flowId: string) {
+/** Every saved version of a capture's diagrams, oldest first, without their source. */
+export function listDiagramVersions(captureId: string) {
   return db
     .select({
       id: findings.id,
@@ -72,18 +72,18 @@ export function listDiagramVersions(flowId: string) {
       createdAt: findings.createdAt,
     })
     .from(findings)
-    .where(and(eq(findings.flowId, flowId), eq(findings.kind, 'diagram')))
+    .where(and(eq(findings.captureId, captureId), eq(findings.kind, 'diagram')))
     .orderBy(asc(findings.createdAt))
     .all()
 }
 
-function latestVersion(flowId: string, type: DiagramType): number {
+function latestVersion(captureId: string, type: DiagramType): number {
   const row = db
     .select({ v: sql<number | null>`max(json_extract(${findings.data}, '$.version'))` })
     .from(findings)
     .where(
       and(
-        eq(findings.flowId, flowId),
+        eq(findings.captureId, captureId),
         eq(findings.kind, 'diagram'),
         sql`json_extract(${findings.data}, '$.diagramType') = ${type}`,
       ),
@@ -113,7 +113,7 @@ function some(items: string[], max = 12) {
 
 /* ------------------------------ checks ------------------------------ */
 
-export async function checkDiagram(flowId: string, input: DiagramInput): Promise<string[]> {
+export async function checkDiagram(captureId: string, input: DiagramInput): Promise<string[]> {
   const model = await analyzeMermaid(input.mermaid)
   if (!model.ok) {
     return [`Mermaid can't parse it, so it would not render anywhere:\n${model.error}`]
@@ -132,8 +132,8 @@ export async function checkDiagram(flowId: string, input: DiagramInput): Promise
   return [
     ...themeProblems(model),
     ...elementProblems(input.diagramType, model, input.elements),
-    ...eventRefProblems(flowId, input.elements),
-    ...dataProblems(flowId, input),
+    ...eventRefProblems(captureId, input.elements),
+    ...dataProblems(captureId, input),
   ]
 }
 
@@ -233,7 +233,7 @@ function elementProblems(
   }
 
   if (targets.length === 0) {
-    problems.push(`The diagram has no ${what}s. Draw the session.`)
+    problems.push(`The diagram has no ${what}s. Draw the capture.`)
     return problems
   }
 
@@ -260,22 +260,22 @@ function elementProblems(
   return problems
 }
 
-function eventRefProblems(flowId: string, elements: DiagramElement[]): string[] {
+function eventRefProblems(captureId: string, elements: DiagramElement[]): string[] {
   const cited = [...new Set(elements.flatMap((e) => e.eventRefs))]
   const found = new Set<number>()
   for (let i = 0; i < cited.length; i += 500) {
     const chunk = cited.slice(i, i + 500)
     for (const row of db
-      .select({ seq: flowEvents.seq })
-      .from(flowEvents)
-      .where(and(eq(flowEvents.flowId, flowId), inArray(flowEvents.seq, chunk)))
+      .select({ seq: captureEvents.seq })
+      .from(captureEvents)
+      .where(and(eq(captureEvents.captureId, captureId), inArray(captureEvents.seq, chunk)))
       .all())
       found.add(row.seq)
   }
   const missing = cited.filter((s) => !found.has(s)).sort((a, b) => a - b)
   if (!missing.length) return []
   return [
-    `eventRefs cite ${some(missing.map((s) => `#${s}`))}, which ${missing.length === 1 ? 'is not an event' : 'are not events'} in this flow. Use seq numbers from get_flow_events.`,
+    `eventRefs cite ${some(missing.map((s) => `#${s}`))}, which ${missing.length === 1 ? 'is not an event' : 'are not events'} in this capture. Use seq numbers from get_capture_events.`,
   ]
 }
 
@@ -313,7 +313,7 @@ const MAX_SCAN_EVENTS = 10_000
 const MAX_BODY_CHARS = 200_000
 const MAX_VALUES = 20_000
 
-function dataProblems(flowId: string, input: DiagramInput): string[] {
+function dataProblems(captureId: string, input: DiagramInput): string[] {
   const fields = [
     { name: 'the diagram', text: input.mermaid, lines: true },
     { name: 'title', text: input.title, lines: false },
@@ -333,7 +333,7 @@ function dataProblems(flowId: string, input: DiagramInput): string[] {
     }
   }
 
-  const values = capturedValues(flowId)
+  const values = capturedValues(captureId)
   const reported = new Set<string>()
   for (const field of fields) {
     const lower = field.text.toLowerCase()
@@ -343,7 +343,7 @@ function dataProblems(flowId: string, input: DiagramInput): string[] {
       if (!m) continue
       reported.add(key)
       problems.push(
-        `${where(field, m.index)} contains ${quote(m[0])}, a real value from this session (${v.source}). Diagrams may only show field names, endpoints, status codes and timings: use the field name or a placeholder like <name>.`,
+        `${where(field, m.index)} contains ${quote(m[0])}, a real value from this capture (${v.source}). Diagrams may only show field names, endpoints, status codes and timings: use the field name or a placeholder like <name>.`,
       )
       if (reported.size >= 10) return problems
     }
@@ -360,17 +360,17 @@ interface CapturedValue {
  * Values the participant typed or the app sent and received, which must not appear in a
  * diagram. Field names are allowed, so JSON keys and enum-like lowercase words are skipped.
  */
-function capturedValues(flowId: string): Map<string, CapturedValue> {
+function capturedValues(captureId: string): Map<string, CapturedValue> {
   const rows = db
-    .select({ seq: flowEvents.seq, type: flowEvents.type, payload: flowEvents.payload })
-    .from(flowEvents)
+    .select({ seq: captureEvents.seq, type: captureEvents.type, payload: captureEvents.payload })
+    .from(captureEvents)
     .where(
       and(
-        eq(flowEvents.flowId, flowId),
-        inArray(flowEvents.type, ['input', 'network', 'navigation']),
+        eq(captureEvents.captureId, captureId),
+        inArray(captureEvents.type, ['input', 'network', 'navigation']),
       ),
     )
-    .orderBy(asc(flowEvents.seq))
+    .orderBy(asc(captureEvents.seq))
     .limit(MAX_SCAN_EVENTS)
     .all()
 
