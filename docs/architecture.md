@@ -106,5 +106,4 @@ Each processed capture gets three Mermaid diagrams, for people to paste into Git
 - Postgres support for shared servers.
 - Roles beyond owner (invite admins and members).
 - Redaction rules per project (beyond password and credit-card fields).
-- Publishing ModCap to the Chrome Web Store, then setting `MODFACTORY_MODCAP_INSTALL_URL`.
 - Hosting the `legacy95.modfactory.dev` sample app.

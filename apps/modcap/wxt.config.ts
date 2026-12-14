@@ -14,8 +14,8 @@ export default defineConfig({
     // alarms: check for new capture requests every minute. Shows no install warning.
     permissions: ['storage', 'scripting', 'offscreen', 'alarms'],
     host_permissions: ['<all_urls>'],
-    // 'wasm-unsafe-eval' lets ModCap's own pages run WebAssembly: the Save page transcribes
-    // narration with Whisper on ONNX Runtime. It allows no other code: scripts stay 'self'.
+    // 'wasm-unsafe-eval' lets ModCap's own pages run WebAssembly: the offscreen recorder and the
+    // mic test transcribe narration with Whisper on ONNX Runtime. Scripts stay 'self'.
     content_security_policy: {
       extension_pages: "script-src 'self' 'wasm-unsafe-eval'; object-src 'self';",
     },
@@ -31,7 +31,7 @@ export default defineConfig({
     resolve: {
       alias: [
         // transformers.js asks for ONNX Runtime's WebGPU build (28 MB of WebAssembly). Whisper
-        // tiny runs fine on the CPU build (14 MB): ship that one. It's the same API.
+        // base.en runs fine on the CPU build (14 MB): ship that one. It's the same API.
         { find: /^onnxruntime-web\/webgpu$/, replacement: 'onnxruntime-web/wasm' },
       ],
     },

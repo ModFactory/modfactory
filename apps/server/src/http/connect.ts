@@ -35,7 +35,7 @@ connect.get('/', (c) => {
     }),
   }
   const installUrl = config.modcapInstallUrl
-  const build = installUrl ? null : findModcapBuild()
+  const build = findModcapBuild()
 
   return c.html(html`<!doctype html>
 <html lang="en">
@@ -77,7 +77,9 @@ connect.get('/', (c) => {
     <p>ModCap is not installed, or it is disabled. Install it, or turn it on in <code>chrome://extensions</code>, then reload this page.</p>
     ${
       installUrl
-        ? html`<a class="btn" href="${installUrl}" target="_blank" rel="noopener">Install ModCap</a>`
+        ? html`<a class="btn" href="${installUrl}" target="_blank" rel="noopener">Install ModCap from the Chrome Web Store</a>
+              <p class="muted">This page notices when ModCap is installed.</p>
+              ${build?.zipPath ? html`<p class="muted">Can't use the Chrome Web Store? <a href="/downloads/modcap.zip" download>Download ModCap ${build.version}</a>, unzip it, then in <code>chrome://extensions</code> turn on <strong>Developer mode</strong> and click <strong>Load unpacked</strong>.</p>` : ''}`
         : build?.zipPath
           ? html`<a class="btn" href="/downloads/modcap.zip" download>Download ModCap ${build.version}</a>
               <ol class="steps">

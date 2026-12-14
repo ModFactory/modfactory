@@ -113,7 +113,8 @@ ModCap needs a ModFactory server, which customers host themselves. We have set o
 
 Keep that server working until the review is done. It can take a few days to a few weeks, because broad host permissions get an in-depth review. Links expire after 7 days, so if the review runs longer, invite again and update the instructions.
 
-## After it is approved
+## Published
 
-- Point the setup wizard (`apps/console/src/pages/Welcome.tsx`), the `/connect` page (`apps/server/src/http/connect.ts`) and the README at the store listing instead of **Load unpacked**. Keep the download for offline or air-gapped installs.
+ModCap is public at https://chromewebstore.google.com/detail/modcap/olcepjgfoocjaeilbonmdcllamiepfpe (0.2.2 approved first, then 0.4.0). The setup wizard, the `/connect` page and the README send people there (`MODCAP_STORE_URL` in `packages/shared`, overridable with `MODFACTORY_MODCAP_INSTALL_URL`), and still offer the server's own zip for installs without the store.
+
 - Updates: bump `version`, run `npm run build:modcap` and upload the zip. Chrome updates installed copies on its own. A store copy and an unpacked copy have different extension IDs, so they are separate installs: a participant switching from one to the other has to link again.

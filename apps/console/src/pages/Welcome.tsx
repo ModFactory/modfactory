@@ -339,37 +339,25 @@ function InstallStep({ info }: { info: Info }) {
         )}
 
         {storeUrl ? (
-          <a href={storeUrl} target="_blank" rel="noreferrer" className="block">
-            <Button className="w-full py-2.5">
-              Add to Chrome <ExternalLink className="size-4" />
-            </Button>
-          </a>
-        ) : downloadUrl ? (
           <>
-            <a href={downloadUrl} download className="block">
+            <a href={storeUrl} target="_blank" rel="noreferrer" className="block">
               <Button className="w-full py-2.5">
-                <Download className="size-4" /> Download ModCap {version}
+                Add to Chrome from the Chrome Web Store <ExternalLink className="size-4" />
               </Button>
             </a>
-            <Steps>
-              <span>Open the downloaded zip so it unpacks into a folder.</span>
-              <span className="flex flex-wrap items-center gap-2">
-                Open <code className="font-mono text-fg">chrome://extensions</code> in a new tab
-                <CopyButton
-                  text="chrome://extensions"
-                  label="Copy"
-                  className="px-2 py-0.5 text-xs"
-                />
-              </span>
-              <span>
-                Turn on <strong className="text-fg">Developer mode</strong>, top right.
-              </span>
-              <span>
-                Click <strong className="text-fg">Load unpacked</strong> and choose the unpacked
-                folder.
-              </span>
-            </Steps>
+            {downloadUrl && (
+              <details className="text-sm text-muted">
+                <summary className="cursor-pointer hover:text-fg">
+                  Can't use the Chrome Web Store? Load this server's copy instead
+                </summary>
+                <div className="mt-3 space-y-3">
+                  <UnpackedInstall downloadUrl={downloadUrl} version={version} />
+                </div>
+              </details>
+            )}
           </>
+        ) : downloadUrl ? (
+          <UnpackedInstall downloadUrl={downloadUrl} version={version} />
         ) : (
           <Status tone="warn">
             ModCap isn't built on this server. Run{' '}
@@ -383,6 +371,38 @@ function InstallStep({ info }: { info: Info }) {
         </Status>
       </div>
     </WizardFrame>
+  )
+}
+
+/** ModCap as built on this server: a zip to load unpacked, for when the store isn't an option. */
+function UnpackedInstall({
+  downloadUrl,
+  version,
+}: {
+  downloadUrl: string
+  version: string | null
+}) {
+  return (
+    <>
+      <a href={downloadUrl} download className="block">
+        <Button className="w-full py-2.5">
+          <Download className="size-4" /> Download ModCap {version}
+        </Button>
+      </a>
+      <Steps>
+        <span>Open the downloaded zip so it unpacks into a folder.</span>
+        <span className="flex flex-wrap items-center gap-2">
+          Open <code className="font-mono text-fg">chrome://extensions</code> in a new tab
+          <CopyButton text="chrome://extensions" label="Copy" className="px-2 py-0.5 text-xs" />
+        </span>
+        <span>
+          Turn on <strong className="text-fg">Developer mode</strong>, top right.
+        </span>
+        <span>
+          Click <strong className="text-fg">Load unpacked</strong> and choose the unpacked folder.
+        </span>
+      </Steps>
+    </>
   )
 }
 
@@ -418,7 +438,14 @@ function VerifyStep({
           </div>
         </div>
 
-        {outdated && info.modcap.downloadUrl && (
+        {outdated && info.modcap.storeUrl && (
+          <Status tone="warn">
+            Chrome updates ModCap from the Chrome Web Store on its own, usually within a few hours
+            of a release. To update now: in chrome://extensions turn on Developer mode and click{' '}
+            <strong className="text-fg">Update</strong>.
+          </Status>
+        )}
+        {outdated && !info.modcap.storeUrl && info.modcap.downloadUrl && (
           <Status tone="warn">
             An update is available.{' '}
             <a href={info.modcap.downloadUrl} download className="text-accent hover:underline">

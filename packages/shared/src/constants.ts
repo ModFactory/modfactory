@@ -16,6 +16,10 @@ export const CONNECT_META_NAME = 'modfactory-config'
 /** Header ModCap sends with every ingest call so the server can log versions. */
 export const MODCAP_VERSION_HEADER = 'x-modcap-version'
 
+/** ModCap's public Chrome Web Store listing: where the setup wizard and /connect send people. */
+export const MODCAP_STORE_URL =
+  'https://chromewebstore.google.com/detail/modcap/olcepjgfoocjaeilbonmdcllamiepfpe'
+
 /** How long a participant's connect link works, unless it's used first. */
 export const INVITE_TTL_DAYS = 7
 

@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseEnv } from 'node:util'
-import { DEFAULT_PORT } from '@modfactory/shared'
+import { DEFAULT_PORT, MODCAP_STORE_URL } from '@modfactory/shared'
 
 /** The install folder (repo root): this file is in apps/server/src, the build in apps/server/dist. */
 export const installDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..')
@@ -42,8 +42,11 @@ export const config = {
   consoleDir: process.env.MODFACTORY_CONSOLE_DIR,
   /** Where the built ModCap extension lives (contains chrome-mv3/ and the zip). */
   modcapDir: process.env.MODFACTORY_MODCAP_DIR,
-  /** Chrome Web Store (or other) install URL for ModCap. Empty until it is published. */
-  modcapInstallUrl: process.env.MODFACTORY_MODCAP_INSTALL_URL ?? '',
+  /**
+   * Where people install ModCap: the Chrome Web Store listing. Set it empty to offer only this
+   * server's own build (a zip to load unpacked), e.g. on a network without the store.
+   */
+  modcapInstallUrl: process.env.MODFACTORY_MODCAP_INSTALL_URL ?? MODCAP_STORE_URL,
   /**
    * Where invite emails go out, e.g. smtps://resend:re_KEY@smtp.resend.com:465. Empty: the
    * console shows each invite for the admin to send themselves. Holds a password: never log it.
