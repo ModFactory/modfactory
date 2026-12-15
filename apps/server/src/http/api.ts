@@ -189,8 +189,24 @@ api.post(
  * A new one-time connect link, and the invite message to send with it. Replaces any earlier
  * link and disconnects their current ModCap.
  */
-api.post('/participants/:id/invite', async (c) =>
-  c.json(await domain.sendInvite(c.req.param('id'), actorOf(c.get('user')))),
+api.post('/participants/:id/invite', (c) =>
+  c.json(domain.inviteParticipant(c.req.param('id'), actorOf(c.get('user')))),
+)
+
+/** Sends an invite from the console's draft: the admin reads it, edits it if they like, sends. */
+api.post(
+  '/participants/:id/invite/email',
+  zValidator(
+    'json',
+    z.object({
+      code: z.string().trim().min(1).max(200),
+      to: Email,
+      subject: z.string().trim().min(1).max(300),
+      text: z.string().trim().min(1).max(20_000),
+    }),
+  ),
+  async (c) =>
+    c.json({ participant: await domain.emailInvite(c.req.param('id'), c.req.valid('json')) }),
 )
 
 api.patch(

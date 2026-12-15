@@ -430,7 +430,7 @@ describe('flows, capture requests, captures → MCP processing', () => {
     expect((await app.request('/api/ext/link', json({ code: 'mfinv_nope' }))).status).toBe(404)
   })
 
-  it('emails invites when the server can send email, and falls back when it cannot', async () => {
+  it('emails an invite only when the admin sends it, as they edited it', async () => {
     const { setTestSender } = await import('../src/lib/email.ts')
     const addP = async (body: object) =>
       (
@@ -440,10 +440,19 @@ describe('flows, capture requests, captures → MCP processing', () => {
       ).participant
     const ana = await addP({ name: 'Ana', email: 'ana@example.com' })
     const ben = await addP({ name: 'Ben' })
+    const send = (participantId: string, body: object) =>
+      app.request(`/api/participants/${participantId}/invite/email`, json(body, { cookie }))
+    const draft = (invite: { code: string; message: { subject: string; text: string } }) => ({
+      code: invite.code,
+      to: 'ana@example.com',
+      subject: invite.message.subject,
+      text: invite.message.text,
+    })
 
-    // No SMTP: the admin sends it.
+    // No SMTP: the admin sends it themselves.
     expect(await get('/api/email')).toEqual({ configured: false, problem: null })
-    expect((await invite_(ana.id)).email).toEqual({ status: 'not_configured' })
+    const first = await invite_(ana.id)
+    expect((await send(ana.id, draft(first))).status).toBe(400)
 
     const sent: { to: string; from: string; subject: string; text: string }[] = []
     setTestSender(async (m) => {
@@ -451,29 +460,45 @@ describe('flows, capture requests, captures → MCP processing', () => {
     })
     try {
       expect(await get('/api/email')).toMatchObject({ configured: true })
+      // Inviting doesn't send anything by itself.
       const invite = await invite_(ana.id)
-      expect(invite.email).toEqual({ status: 'sent', to: 'ana@example.com' })
-      expect(invite.participant.inviteEmailedTo).toBe('ana@example.com')
-      expect(sent).toHaveLength(1)
-      expect(sent[0]).toMatchObject({ to: 'ana@example.com', subject: invite.message.subject })
-      expect(sent[0]?.text).toContain(invite.url)
+      expect(sent).toHaveLength(0)
+      expect(invite.email).toBeUndefined()
+
+      // The admin's edits go out as written.
+      const text = `Hi Ana, quick favour from me.\n\n${invite.url}\n\nCheers`
+      const ok = await send(ana.id, { ...draft(invite), subject: 'Help us with Acme', text })
+      expect(ok.status).toBe(200)
+      expect((await ok.json()).participant.inviteEmailedTo).toBe('ana@example.com')
+      expect(sent).toEqual([
+        expect.objectContaining({ to: 'ana@example.com', subject: 'Help us with Acme', text }),
+      ])
       expect(await access(ana.id)).toMatchObject({
         access: 'invited',
         inviteEmailedTo: 'ana@example.com',
       })
 
-      // No address yet, then one added.
-      expect((await invite_(ben.id)).email).toEqual({ status: 'no_address' })
+      // The message has to keep the link, and only the current link can be sent.
+      const noLink = await send(ana.id, { ...draft(invite), text: 'Hi Ana' })
+      expect(noLink.status).toBe(400)
+      expect((await noLink.json()).error).toContain(invite.url)
+      expect((await send(ana.id, draft(first))).status).toBe(409)
+      expect((await send(ben.id, draft(invite))).status).toBe(409)
+
+      // A participant without an address gets the one the admin typed.
+      const benInvite = await invite_(ben.id)
+      expect((await send(ben.id, { ...draft(benInvite), to: 'ben@example.com' })).status).toBe(200)
+      expect(await access(ben.id)).toMatchObject({
+        email: 'ben@example.com',
+        inviteEmailedTo: 'ben@example.com',
+      })
+
+      // Editing a participant.
       const patched = await app.request(`/api/participants/${ben.id}`, {
-        ...json({ email: 'ben@example.com', role: 'Billing' }, { cookie }),
+        ...json({ role: 'Billing' }, { cookie }),
         method: 'PATCH',
       })
-      expect((await patched.json()).participant).toMatchObject({
-        name: 'Ben',
-        role: 'Billing',
-        email: 'ben@example.com',
-      })
-      expect((await invite_(ben.id)).email).toEqual({ status: 'sent', to: 'ben@example.com' })
+      expect((await patched.json()).participant).toMatchObject({ name: 'Ben', role: 'Billing' })
       expect(
         (
           await app.request(`/api/participants/${ben.id}`, {
@@ -491,24 +516,24 @@ describe('flows, capture requests, captures → MCP processing', () => {
       expect(test.status).toBe(200)
       expect(sent.at(-1)).toMatchObject({ to: 'me@example.com', subject: 'ModFactory test email' })
 
-      // The mail server refuses: the link still works, and the admin can send it.
+      // The mail server refuses: the admin sees why, and the link still works.
       setTestSender(async () => {
         throw new Error('535 Authentication failed')
       })
-      const failed = await invite_(ana.id)
-      expect(failed.email).toEqual({
-        status: 'failed',
-        to: 'ana@example.com',
-        error: '535 Authentication failed',
-      })
+      const again = await invite_(ana.id)
+      const failed = await send(ana.id, draft(again))
+      expect(failed.status).toBe(502)
+      expect((await failed.json()).error).toContain('535 Authentication failed')
       expect((await access(ana.id)).inviteEmailedTo).toBeNull()
-      expect((await app.request('/api/ext/link', json({ code: failed.code }))).status).toBe(200)
+      expect((await app.request('/api/ext/link', json({ code: again.code }))).status).toBe(200)
+      // Once ModCap connected with it, the link can't be emailed.
+      setTestSender(async () => {})
+      expect((await send(ana.id, draft(again))).status).toBe(409)
       const badTest = await app.request(
         '/api/admin/email/test',
-        json({ to: 'me@example.com' }, { cookie }),
+        json({ to: 'not an email' }, { cookie }),
       )
-      expect(badTest.status).toBe(502)
-      expect((await badTest.json()).error).toContain('535 Authentication failed')
+      expect(badTest.status).toBe(400)
     } finally {
       setTestSender()
     }

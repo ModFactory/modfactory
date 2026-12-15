@@ -98,13 +98,8 @@ export interface Invite {
   url: string
   code: string
   expiresAt: string
+  /** A draft: the admin can edit it, then send it from the console or themselves. */
   message: { subject: string; text: string }
-  /** Whether the server emailed it. Otherwise the admin sends it themselves. */
-  email:
-    | { status: 'sent'; to: string }
-    | { status: 'not_configured' }
-    | { status: 'no_address' }
-    | { status: 'failed'; to: string; error: string }
 }
 
 /** Whether this server emails invites. */

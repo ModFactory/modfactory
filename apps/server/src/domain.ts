@@ -216,6 +216,8 @@ function inviteMessage(p: ParticipantRow, project: { name: string }, url: string
   }
 }
 
+const inviteUrl = (code: string) => `${config.publicUrl}/connect?code=${encodeURIComponent(code)}`
+
 /**
  * A new one-time connect link for a participant. It replaces any earlier link, and
  * disconnects their current ModCap: inviting again is how access is reset.
@@ -241,7 +243,7 @@ export function inviteParticipant(id: string, actor: Actor) {
     .run()
   changed(participant)
   const project = getProject(participant.projectId)
-  const url = `${config.publicUrl}/connect?code=${encodeURIComponent(code)}`
+  const url = inviteUrl(code)
   return {
     participant: publicParticipant(getParticipant(id)),
     project: { id: project.id, name: project.name },
@@ -252,41 +254,45 @@ export function inviteParticipant(id: string, actor: Actor) {
   }
 }
 
-/** What happened to an invite's email. Without one, the admin sends the invite themselves. */
-export type InviteEmail =
-  | { status: 'sent'; to: string }
-  | { status: 'not_configured' }
-  | { status: 'no_address' }
-  | { status: 'failed'; to: string; error: string }
-
 /**
- * A new invite (see inviteParticipant), emailed to the participant if this server can send
- * email and they have an address. A failed send leaves the link working: the console falls
- * back to copying it.
+ * Emails an invite the admin has read and maybe edited. Only for the participant's current,
+ * unused link, and the message must still contain it. If the participant had no email address,
+ * this one becomes theirs. A failed send leaves the link working, to send another way.
  */
-export async function sendInvite(id: string, actor: Actor) {
-  const invite = inviteParticipant(id, actor)
-  const email = await emailInvite(invite)
-  return { ...invite, participant: publicParticipant(getParticipant(id)), email }
-}
-
-async function emailInvite(invite: ReturnType<typeof inviteParticipant>): Promise<InviteEmail> {
-  const to = invite.participant.email
-  if (!emailStatus().configured) return { status: 'not_configured' }
-  if (!to) return { status: 'no_address' }
+export async function emailInvite(
+  id: string,
+  input: { code: string; to: string; subject: string; text: string },
+) {
+  const participant = getParticipant(id)
+  const status = emailStatus()
+  if (!status.configured)
+    throw new DomainError("This server can't send email. Copy the invite and send it yourself.")
+  const invite = findInvite(input.code)
+  if (invite.state === 'unknown' || invite.participant.id !== id)
+    throw new DomainError(
+      'This link was replaced by a newer invite. Close this and invite them again.',
+      409,
+    )
+  if (invite.state === 'used')
+    throw new DomainError(`${participant.name} already connected ModCap with this link.`, 409)
+  if (invite.state === 'expired')
+    throw new DomainError('This link has expired. Close this and invite them again.', 410)
+  if (invite.state === 'disabled') throw new DomainError(`${participant.name} is disabled.`, 409)
+  const url = inviteUrl(input.code)
+  if (!input.text.includes(url))
+    throw new DomainError(`Keep the connect link in the message: ${url}`)
   try {
-    await sendEmail({ to, ...invite.message })
+    await sendEmail({ to: input.to, subject: input.subject, text: input.text })
   } catch (err) {
-    console.error(`Invite email to participant ${invite.participant.id} failed:`, err)
-    return { status: 'failed', to, error: (err as Error).message }
+    console.error(`Invite email to participant ${id} failed:`, err)
+    throw new DomainError(`The email wasn't sent: ${(err as Error).message}`, 502)
   }
-  const row = getParticipant(invite.participant.id)
-  // Only if this is still their current invite: a quick second click may have replaced it.
-  if (row.invitedAt === invite.participant.invitedAt) {
-    db.update(participants).set({ inviteEmailedTo: to }).where(eq(participants.id, row.id)).run()
-    changed(row)
-  }
-  return { status: 'sent', to }
+  db.update(participants)
+    .set({ inviteEmailedTo: input.to, email: participant.email ?? input.to })
+    .where(eq(participants.id, id))
+    .run()
+  changed(participant)
+  return publicParticipant(getParticipant(id))
 }
 
 /** Checks the mail settings by sending a short email. */
